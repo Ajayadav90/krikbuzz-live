@@ -1,0 +1,53 @@
+import express from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import { notFoundHandler } from './middleware/notFound.js';
+import { createErrorHandler } from './middleware/errorHandler.js';
+
+/**
+ * Creates the Express application without binding a network port.
+ * This allows integration tests (supertest) to run cleanly in isolation
+ * and lets index.js attach a native ws WebSocketServer to the same http.Server.
+ */
+export function createApp({ env, dbHealthCheck }) {
+  const app = express();
+
+  app.disable('x-powered-by');
+  app.use(helmet());
+
+  app.use(
+    cors({
+      origin(origin, callback) {
+        // Allow server-to-server requests, curl, and same-origin probes with no Origin header.
+        if (!origin) return callback(null, true);
+        if (env.corsOrigins.includes(origin)) return callback(null, true);
+        return callback(null, false);
+      },
+      credentials: true,
+    })
+  );
+
+  app.use(express.json({ limit: '1mb' }));
+
+  app.get('/api/health', (_req, res) => {
+    res.status(200).json({ status: 'ok' });
+  });
+
+  app.get('/health', async (_req, res) => {
+    const database = await dbHealthCheck();
+    const isHealthy = database.status === 'connected';
+    res.status(isHealthy ? 200 : 503).json({
+      status: isHealthy ? 'ok' : 'degraded',
+      service: 'krikbuzz-live-api',
+      timestamp: new Date().toISOString(),
+      database,
+    });
+  });
+
+  // Feature routes will be mounted here starting in Phase 3 after the problem statement is locked.
+
+  app.use(notFoundHandler);
+  app.use(createErrorHandler({ nodeEnv: env.nodeEnv }));
+
+  return app;
+}

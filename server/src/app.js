@@ -3,13 +3,14 @@ import cors from 'cors';
 import helmet from 'helmet';
 import { notFoundHandler } from './middleware/notFound.js';
 import { createErrorHandler } from './middleware/errorHandler.js';
+import { createAuthRouter } from './routes/authRoutes.js';
 
 /**
  * Creates the Express application without binding a network port.
  * This allows integration tests (supertest) to run cleanly in isolation
  * and lets index.js attach a native ws WebSocketServer to the same http.Server.
  */
-export function createApp({ env, dbHealthCheck }) {
+export function createApp({ env, dbHealthCheck, authService, signAccessTokenFn }) {
   const app = express();
 
   app.disable('x-powered-by');
@@ -44,7 +45,19 @@ export function createApp({ env, dbHealthCheck }) {
     });
   });
 
-  // Feature routes will be mounted here starting in Phase 3 after the problem statement is locked.
+  if (authService) {
+    app.use(
+      '/api/auth',
+      createAuthRouter({
+        authService,
+        jwtConfig: {
+          jwtSecret: env.jwtSecret,
+          jwtExpiresIn: env.jwtExpiresIn,
+        },
+        signAccessTokenFn,
+      })
+    );
+  }
 
   app.use(notFoundHandler);
   app.use(createErrorHandler({ nodeEnv: env.nodeEnv }));

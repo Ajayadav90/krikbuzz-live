@@ -137,3 +137,29 @@ export function buildLeaderboardMessage({
     leaderboard,
   };
 }
+
+/**
+ * Constructs the approved WebSocket chat event envelope containing only safe
+ * public message fields (no email, password_hash, or tokens).
+ */
+export function buildChatMessage({ matchId, message }) {
+  if (typeof matchId !== 'string' || matchId.trim().length === 0) {
+    throw new TypeError('matchId must be a non-empty string');
+  }
+  if (!message || typeof message !== 'object') {
+    throw new TypeError('message object is required');
+  }
+
+  return {
+    type: 'chat',
+    matchId: matchId.trim(),
+    message: {
+      id: message.id,
+      match_id: message.match_id,
+      user_id: message.user_id,
+      author_name: message.author_name,
+      text: message.text,
+      created_at: message.created_at,
+    },
+  };
+}

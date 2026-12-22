@@ -1,13 +1,18 @@
 import {
+  chatHistoryQuerySchema,
+  createChatMessageSchema,
   createPredictionSchema,
   matchIdParamSchema,
 } from '../validators/matchFeatureSchemas.js';
 
 /**
- * Creates HTTP handlers for match prediction and leaderboard routes.
+ * Creates HTTP handlers for match prediction, leaderboard, and chat routes.
  * Always derives user identity from verified req.user.id — never from request input.
  */
-export function createMatchFeatureController({ predictionService } = {}) {
+export function createMatchFeatureController({
+  predictionService = null,
+  chatService = null,
+} = {}) {
   if (
     !predictionService ||
     typeof predictionService.submitPrediction !== 'function' ||
@@ -50,9 +55,41 @@ export function createMatchFeatureController({ predictionService } = {}) {
     return res.status(200).json(result);
   }
 
+  async function postChatMessage(req, res) {
+    const matchId = matchIdParamSchema.parse(req.params?.id);
+    const body = createChatMessageSchema.parse(req.body ?? {});
+
+    try {
+      const message = await chatService.postMessage({
+        matchId,
+        userId: req.user.id,
+        text: body.text,
+      });
+      return res.status(201).json({ message });
+    } catch (err) {
+      if (err?.statusCode === 429 && Number.isInteger(err.retryAfterSeconds)) {
+        res.set('Retry-After', String(err.retryAfterSeconds));
+      }
+      throw err;
+    }
+  }
+
+  async function getChatMessages(req, res) {
+    const matchId = matchIdParamSchema.parse(req.params?.id);
+    const query = chatHistoryQuerySchema.parse(req.query ?? {});
+    const result = await chatService.getRecentMessages({
+      matchId,
+      limit: query.limit,
+    });
+
+    return res.status(200).json(result);
+  }
+
   return {
     submitPrediction,
     getMyPredictions,
     getLeaderboard,
+    postChatMessage,
+    getChatMessages,
   };
 }

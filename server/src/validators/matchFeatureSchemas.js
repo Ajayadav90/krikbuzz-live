@@ -3,6 +3,9 @@ import { PREDICTION_BUCKETS } from '../domain/cricketRules.js';
 
 export const MAX_MATCH_ID_LENGTH = 100;
 export const MAX_OVER_NUMBER = 32767;
+export const MAX_CHAT_TEXT_LENGTH = 1000;
+export const DEFAULT_CHAT_HISTORY_LIMIT = 50;
+export const MAX_CHAT_HISTORY_LIMIT = 100;
 export const PREDICTION_BUCKET_VALUES = Object.freeze([
   PREDICTION_BUCKETS.LOW,
   PREDICTION_BUCKETS.MEDIUM,
@@ -33,4 +36,32 @@ export const createPredictionSchema = z.strictObject({
   bucket: z.enum(PREDICTION_BUCKET_VALUES, {
     error: "bucket must be one of '0-5', '6-10', '11+'",
   }),
+});
+
+/**
+ * Strictly accepts { text: string } trimmed, non-empty, up to 1000 characters
+ * matching the chat_messages CHECK constraint. Rejects spoofed user_id or extras.
+ */
+export const createChatMessageSchema = z.strictObject({
+  text: z
+    .string({ error: 'Message text is required' })
+    .trim()
+    .min(1, { error: 'Message text is required' })
+    .max(MAX_CHAT_TEXT_LENGTH, {
+      error: `Message text must be at most ${MAX_CHAT_TEXT_LENGTH} characters`,
+    }),
+});
+
+/**
+ * Validates optional ?limit= query parameter for recent chat history.
+ */
+export const chatHistoryQuerySchema = z.object({
+  limit: z.coerce
+    .number({ error: 'limit must be an integer' })
+    .int({ error: 'limit must be an integer' })
+    .min(1, { error: `limit must be between 1 and ${MAX_CHAT_HISTORY_LIMIT}` })
+    .max(MAX_CHAT_HISTORY_LIMIT, {
+      error: `limit must be between 1 and ${MAX_CHAT_HISTORY_LIMIT}`,
+    })
+    .default(DEFAULT_CHAT_HISTORY_LIMIT),
 });

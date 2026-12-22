@@ -16,6 +16,7 @@ export function createApp({
   dbHealthCheck,
   authService,
   predictionService,
+  chatService,
   signAccessTokenFn,
 }) {
   const app = express();
@@ -71,6 +72,7 @@ export function createApp({
       '/api/matches',
       createMatchRouter({
         predictionService,
+        chatService,
         jwtConfig: {
           jwtSecret: env.jwtSecret,
           jwtExpiresIn: env.jwtExpiresIn,

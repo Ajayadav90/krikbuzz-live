@@ -4,8 +4,10 @@ import { parseEnv } from './config/env.js';
 import { initPool, checkDatabaseConnection, closePool } from './db/pool.js';
 import { createAuthService } from './services/authService.js';
 import { createPredictionService } from './services/predictionService.js';
+import { createChatService } from './services/chatService.js';
 import { createOverSettlementHandler } from './services/overSettlementHandler.js';
 import { createApp } from './app.js';
+import { buildChatMessage } from './ws/wsProtocol.js';
 import { createWebSocketHub } from './ws/wsServer.js';
 import {
   createGracefulShutdown,
@@ -17,6 +19,7 @@ const env = parseEnv(process.env);
 
 let authService;
 let predictionService;
+let chatService;
 let liveEngine = null;
 let wsHub = null;
 let handleOverSettlement = null;
@@ -46,6 +49,16 @@ if (env.databaseUrl) {
     db: pool,
     matchQueries: liveEngine.matchQueries,
   });
+  chatService = createChatService({
+    db: pool,
+    matchQueries: liveEngine.matchQueries,
+    onMessagePersisted: ({ matchId, message }) => {
+      if (wsHub) {
+        wsHub.broadcastMatchEvent(matchId, buildChatMessage({ matchId, message }));
+      }
+    },
+    logger: console,
+  });
   wsHub = createWebSocketHub({
     matchService: liveEngine.matchService,
     allowedOrigins: env.corsOrigins,
@@ -65,6 +78,7 @@ const app = createApp({
   dbHealthCheck: checkDatabaseConnection,
   authService,
   predictionService,
+  chatService,
 });
 
 // Using an explicit http.Server allows ws.WebSocketServer (noServer) to share this port.

@@ -4,13 +4,20 @@ import helmet from 'helmet';
 import { notFoundHandler } from './middleware/notFound.js';
 import { createErrorHandler } from './middleware/errorHandler.js';
 import { createAuthRouter } from './routes/authRoutes.js';
+import { createMatchRouter } from './routes/matchRoutes.js';
 
 /**
  * Creates the Express application without binding a network port.
  * This allows integration tests (supertest) to run cleanly in isolation
  * and lets index.js attach a native ws WebSocketServer to the same http.Server.
  */
-export function createApp({ env, dbHealthCheck, authService, signAccessTokenFn }) {
+export function createApp({
+  env,
+  dbHealthCheck,
+  authService,
+  predictionService,
+  signAccessTokenFn,
+}) {
   const app = express();
 
   app.disable('x-powered-by');
@@ -55,6 +62,19 @@ export function createApp({ env, dbHealthCheck, authService, signAccessTokenFn }
           jwtExpiresIn: env.jwtExpiresIn,
         },
         signAccessTokenFn,
+      })
+    );
+  }
+
+  if (predictionService) {
+    app.use(
+      '/api/matches',
+      createMatchRouter({
+        predictionService,
+        jwtConfig: {
+          jwtSecret: env.jwtSecret,
+          jwtExpiresIn: env.jwtExpiresIn,
+        },
       })
     );
   }

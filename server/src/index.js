@@ -3,6 +3,7 @@ import http from 'node:http';
 import { parseEnv } from './config/env.js';
 import { initPool, checkDatabaseConnection, closePool } from './db/pool.js';
 import { createAuthService } from './services/authService.js';
+import { createPredictionService } from './services/predictionService.js';
 import { createApp } from './app.js';
 import { createWebSocketHub } from './ws/wsServer.js';
 import {
@@ -14,6 +15,7 @@ import {
 const env = parseEnv(process.env);
 
 let authService;
+let predictionService;
 let liveEngine = null;
 let wsHub = null;
 
@@ -35,6 +37,10 @@ if (env.databaseUrl) {
     },
     logger: console,
   });
+  predictionService = createPredictionService({
+    db: pool,
+    matchQueries: liveEngine.matchQueries,
+  });
   wsHub = createWebSocketHub({
     matchService: liveEngine.matchService,
     allowedOrigins: env.corsOrigins,
@@ -44,7 +50,12 @@ if (env.databaseUrl) {
   console.warn('[startup] DATABASE_URL is not set; /health will report database as not_configured.');
 }
 
-const app = createApp({ env, dbHealthCheck: checkDatabaseConnection, authService });
+const app = createApp({
+  env,
+  dbHealthCheck: checkDatabaseConnection,
+  authService,
+  predictionService,
+});
 
 // Using an explicit http.Server allows ws.WebSocketServer (noServer) to share this port.
 const server = http.createServer(app);

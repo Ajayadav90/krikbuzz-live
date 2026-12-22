@@ -90,3 +90,50 @@ export function buildBallMessage({ matchId, ball, score = {} }) {
     score: score && typeof score === 'object' ? score : {},
   };
 }
+
+/**
+ * Constructs the approved WebSocket leaderboard update event envelope.
+ * Never includes private user fields such as email or password_hash.
+ */
+export function buildLeaderboardMessage({
+  matchId,
+  innings,
+  over,
+  actualRuns,
+  actualBucket,
+  scoredCount,
+  leaderboard,
+}) {
+  if (typeof matchId !== 'string' || matchId.trim().length === 0) {
+    throw new TypeError('matchId must be a non-empty string');
+  }
+  if (innings !== 1 && innings !== 2) {
+    throw new TypeError('innings must be 1 or 2');
+  }
+  if (!Number.isInteger(over) || over < 0) {
+    throw new TypeError('over must be a non-negative integer');
+  }
+  if (!Number.isInteger(actualRuns) || actualRuns < 0) {
+    throw new TypeError('actualRuns must be a non-negative integer');
+  }
+  if (typeof actualBucket !== 'string' || actualBucket.trim().length === 0) {
+    throw new TypeError('actualBucket must be a non-empty string');
+  }
+  if (!Number.isInteger(scoredCount) || scoredCount < 0) {
+    throw new TypeError('scoredCount must be a non-negative integer');
+  }
+  if (!Array.isArray(leaderboard)) {
+    throw new TypeError('leaderboard must be an array');
+  }
+
+  return {
+    type: 'leaderboard',
+    matchId: matchId.trim(),
+    innings,
+    over,
+    actualRuns,
+    actualBucket: actualBucket.trim(),
+    scoredCount,
+    leaderboard,
+  };
+}

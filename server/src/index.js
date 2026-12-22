@@ -4,6 +4,7 @@ import { parseEnv } from './config/env.js';
 import { initPool, checkDatabaseConnection, closePool } from './db/pool.js';
 import { createAuthService } from './services/authService.js';
 import { createPredictionService } from './services/predictionService.js';
+import { createOverSettlementHandler } from './services/overSettlementHandler.js';
 import { createApp } from './app.js';
 import { createWebSocketHub } from './ws/wsServer.js';
 import {
@@ -18,6 +19,7 @@ let authService;
 let predictionService;
 let liveEngine = null;
 let wsHub = null;
+let handleOverSettlement = null;
 
 if (env.databaseUrl) {
   const pool = initPool(env.databaseUrl);
@@ -30,9 +32,12 @@ if (env.databaseUrl) {
   });
   liveEngine = createLiveEngine({
     pool,
-    onBallPersisted: (event) => {
+    onBallPersisted: async (event) => {
       if (wsHub) {
         wsHub.broadcastBall(event);
+      }
+      if (handleOverSettlement) {
+        await handleOverSettlement(event);
       }
     },
     logger: console,
@@ -44,6 +49,11 @@ if (env.databaseUrl) {
   wsHub = createWebSocketHub({
     matchService: liveEngine.matchService,
     allowedOrigins: env.corsOrigins,
+    logger: console,
+  });
+  handleOverSettlement = createOverSettlementHandler({
+    predictionService,
+    broadcastEvent: (matchId, message) => wsHub.broadcastMatchEvent(matchId, message),
     logger: console,
   });
 } else {

@@ -169,6 +169,34 @@ export function createWebSocketHub({
     }
   }
 
+  /**
+   * Broadcasts non-ball room events (e.g., leaderboard, chat) to open subscribers
+   * in the specified match room without touching lastSentSeq or ball replay buffers.
+   */
+  function broadcastMatchEvent(matchId, message) {
+    if (
+      closing ||
+      typeof matchId !== 'string' ||
+      matchId.trim().length === 0 ||
+      !message ||
+      typeof message !== 'object'
+    ) {
+      return;
+    }
+
+    const clients = rooms.getClients(matchId.trim());
+    for (const client of clients) {
+      if (client.closed || client.ws.readyState !== WebSocket.OPEN) {
+        continue;
+      }
+      try {
+        sendJson(client, message);
+      } catch {
+        cleanupClient(client);
+      }
+    }
+  }
+
   async function handleConnection(ws, _req, { matchId, since }) {
     const client = {
       ws,
@@ -407,6 +435,7 @@ export function createWebSocketHub({
   return {
     attachToServer,
     broadcastBall,
+    broadcastMatchEvent,
     close,
     getRoomCount: () => rooms.getRoomCount(),
     getClientCount: (matchId) => rooms.getClientCount(matchId),

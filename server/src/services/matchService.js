@@ -1,0 +1,180 @@
+import { AppError } from '../utils/errors.js';
+import { computeScore } from '../domain/cricketRules.js';
+import {
+  ALLOWED_MATCH_STATUSES,
+  createMatchQueries,
+} from '../db/queries/matchQueries.js';
+
+const ALLOWED_MATCH_STATUS_SET = new Set(ALLOWED_MATCH_STATUSES);
+
+export const ALLOWED_STATUS_TRANSITIONS = Object.freeze({
+  scheduled: Object.freeze(['live', 'abandoned']),
+  live: Object.freeze(['live', 'completed', 'abandoned']),
+  completed: Object.freeze([]),
+  abandoned: Object.freeze([]),
+});
+
+function validateMatchId(matchId) {
+  if (typeof matchId !== 'string' || matchId.trim().length === 0) {
+    throw AppError.badRequest('Match ID must be a non-empty string');
+  }
+  return matchId.trim();
+}
+
+function validateStatus(status) {
+  if (typeof status !== 'string' || !ALLOWED_MATCH_STATUS_SET.has(status)) {
+    throw AppError.badRequest(`Invalid match status: ${String(status)}`);
+  }
+  return status;
+}
+
+async function runQuerySafely(operation, fallbackMessage) {
+  try {
+    return await operation();
+  } catch (err) {
+    if (err instanceof AppError) {
+      throw err;
+    }
+    throw new AppError(500, 'INTERNAL_ERROR', fallbackMessage);
+  }
+}
+
+/**
+ * Creates the match service orchestrating match lookup, lifecycle transitions,
+ * transactional ball persistence, score computation, and post-commit events.
+ * Keeps HTTP/Express concerns completely out of this layer.
+ */
+export function createMatchService({
+  db,
+  onBallPersisted = () => {},
+  matchQueries = null,
+  computeScoreFn = computeScore,
+  logger = console,
+} = {}) {
+  if (typeof onBallPersisted !== 'function') {
+    throw new TypeError('onBallPersisted must be a function');
+  }
+  if (typeof computeScoreFn !== 'function') {
+    throw new TypeError('computeScoreFn must be a function');
+  }
+
+  const queries = matchQueries ?? createMatchQueries({ db });
+
+  /**
+   * Returns a single match by ID or throws 404 NOT_FOUND.
+   */
+  async function getMatch(matchId) {
+    const id = validateMatchId(matchId);
+    const match = await runQuerySafely(
+      () => queries.findMatchById(id),
+      'Unable to load match'
+    );
+
+    if (!match) {
+      throw AppError.notFound(`Match not found: ${id}`);
+    }
+    return match;
+  }
+
+  /**
+   * Lists all available matches.
+   */
+  async function listMatches() {
+    return runQuerySafely(
+      () => queries.listMatches(),
+      'Unable to list matches'
+    );
+  }
+
+  /**
+   * Loads match metadata and persisted balls, computing the authoritative score
+   * via cricketRules.computeScore().
+   */
+  async function getMatchState(matchId) {
+    const match = await getMatch(matchId);
+    const balls = await runQuerySafely(
+      () => queries.getBallsForMatch(match.id),
+      'Unable to load match balls'
+    );
+    const score = computeScoreFn(balls);
+
+    return {
+      match,
+      score,
+      balls: score.ordered_balls,
+    };
+  }
+
+  /**
+   * Transitions a match status according to ALLOWED_STATUS_TRANSITIONS.
+   * completed and abandoned are terminal states; live -> live is idempotent.
+   */
+  async function setMatchStatus(matchId, status) {
+    const id = validateMatchId(matchId);
+    const nextStatus = validateStatus(status);
+    const match = await getMatch(id);
+
+    const allowedNext = ALLOWED_STATUS_TRANSITIONS[match.status] || [];
+    if (!allowedNext.includes(nextStatus)) {
+      throw AppError.conflict(
+        `Cannot transition match status from ${match.status} to ${nextStatus}`
+      );
+    }
+
+    if (match.status === nextStatus) {
+      return match;
+    }
+
+    const updated = await runQuerySafely(
+      () => queries.updateMatchStatus(match.id, nextStatus),
+      'Unable to update match status'
+    );
+
+    if (!updated) {
+      throw AppError.notFound(`Match not found: ${id}`);
+    }
+    return updated;
+  }
+
+  /**
+   * Persists a delivery transactionally via insertBallTx, recomputes score from
+   * persisted history, and emits { matchId, ball, score } strictly after commit.
+   * Callback failures are caught/logged and never invalidate committed DB writes.
+   */
+  async function recordBall(matchId, deliveryInput) {
+    const id = validateMatchId(matchId);
+    const ball = await runQuerySafely(
+      () => queries.insertBallTx(id, deliveryInput),
+      'Unable to persist ball'
+    );
+
+    const balls = await runQuerySafely(
+      () => queries.getBallsForMatch(ball.match_id),
+      'Unable to load match balls'
+    );
+    const score = computeScoreFn(balls);
+    const event = {
+      matchId: ball.match_id,
+      ball,
+      score,
+    };
+
+    try {
+      await onBallPersisted(event);
+    } catch {
+      logger.error(
+        `[matchService] onBallPersisted callback failed for match ${ball.match_id} seq ${ball.seq}`
+      );
+    }
+
+    return { ball, score };
+  }
+
+  return {
+    getMatch,
+    listMatches,
+    getMatchState,
+    setMatchStatus,
+    recordBall,
+  };
+}

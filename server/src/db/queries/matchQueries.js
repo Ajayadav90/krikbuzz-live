@@ -58,6 +58,13 @@ const GET_BALLS_FOR_MATCH_SQL = `
   ORDER BY seq ASC
 `;
 
+const GET_BALLS_AFTER_SEQ_SQL = `
+  SELECT ${BALL_COLUMNS}
+  FROM balls
+  WHERE match_id = $1 AND seq > $2
+  ORDER BY seq ASC
+`;
+
 const INSERT_BALL_SQL = `
   INSERT INTO balls (
     match_id,
@@ -80,6 +87,13 @@ function validateMatchId(matchId) {
     throw AppError.badRequest('Match ID must be a non-empty string');
   }
   return matchId.trim();
+}
+
+function validateSinceSeq(sinceSeq) {
+  if (!Number.isSafeInteger(sinceSeq) || sinceSeq < 0) {
+    throw AppError.badRequest('since must be a non-negative safe integer');
+  }
+  return sinceSeq;
 }
 
 function validateMatchStatus(status) {
@@ -188,6 +202,13 @@ export function createMatchQueries({ db } = {}) {
     return result?.rows || [];
   }
 
+  async function getBallsAfterSeq(matchId, sinceSeq = 0) {
+    const id = validateMatchId(matchId);
+    const seq = validateSinceSeq(sinceSeq);
+    const result = await db.query(GET_BALLS_AFTER_SEQ_SQL, [id, seq]);
+    return result?.rows || [];
+  }
+
   /**
    * Inserts a ball inside a PostgreSQL transaction serialized per match via
    * SELECT ... FROM matches WHERE id = $1 FOR UPDATE.
@@ -268,6 +289,7 @@ export function createMatchQueries({ db } = {}) {
     updateMatchStatus,
     getLatestBallForMatch,
     getBallsForMatch,
+    getBallsAfterSeq,
     insertBallTx,
   };
 }

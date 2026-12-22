@@ -139,14 +139,16 @@ export function createLiveEngine({
 /**
  * Creates an idempotent graceful shutdown handler that enforces strict ordering:
  * 1. Stop live engine (wait for in-flight startup + stop all simulators).
- * 2. Close HTTP server and release idle keep-alive connections when supported.
- * 3. Close PostgreSQL pool.
+ * 2. Close WebSocket hub and connected clients (code 1001).
+ * 3. Close HTTP server and release idle keep-alive connections when supported.
+ * 4. Close PostgreSQL pool.
  * Defaults to setting process.exitCode rather than forcing process.exit().
  */
 export function createGracefulShutdown({
   server,
   simulator = null,
   liveEngine = null,
+  wsHub = null,
   closePoolFn,
   exitFn = (code) => {
     process.exitCode = code;
@@ -179,6 +181,15 @@ export function createGracefulShutdown({
         } catch (err) {
           exitCode = 1;
           logger.error(`[shutdown] Error stopping simulator: ${getSafeErrorTag(err)}`);
+        }
+      }
+
+      if (wsHub && typeof wsHub.close === 'function') {
+        try {
+          await wsHub.close();
+        } catch (err) {
+          exitCode = 1;
+          logger.error(`[shutdown] Error closing WebSocket hub: ${getSafeErrorTag(err)}`);
         }
       }
 

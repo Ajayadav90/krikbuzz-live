@@ -87,6 +87,21 @@ export function createMatchService({
   }
 
   /**
+   * Returns persisted balls for a match with seq strictly greater than sinceSeq,
+   * ordered in ascending sequence order.
+   */
+  async function getBallsAfterSeq(matchId, sinceSeq = 0) {
+    const id = validateMatchId(matchId);
+    if (!Number.isSafeInteger(sinceSeq) || sinceSeq < 0) {
+      throw AppError.badRequest('since must be a non-negative safe integer');
+    }
+    return runQuerySafely(
+      () => queries.getBallsAfterSeq(id, sinceSeq),
+      'Unable to load match balls'
+    );
+  }
+
+  /**
    * Loads match metadata and persisted balls, computing the authoritative score
    * via cricketRules.computeScore().
    */
@@ -173,6 +188,7 @@ export function createMatchService({
   return {
     getMatch,
     listMatches,
+    getBallsAfterSeq,
     getMatchState,
     setMatchStatus,
     recordBall,

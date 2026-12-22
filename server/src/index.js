@@ -4,6 +4,7 @@ import { parseEnv } from './config/env.js';
 import { initPool, checkDatabaseConnection, closePool } from './db/pool.js';
 import { createAuthService } from './services/authService.js';
 import { createApp } from './app.js';
+import { createWebSocketHub } from './ws/wsServer.js';
 import {
   createGracefulShutdown,
   createLiveEngine,
@@ -14,6 +15,8 @@ const env = parseEnv(process.env);
 
 let authService;
 let liveEngine = null;
+let wsHub = null;
+
 if (env.databaseUrl) {
   const pool = initPool(env.databaseUrl);
   authService = createAuthService({
@@ -23,20 +26,37 @@ if (env.databaseUrl) {
       jwtExpiresIn: env.jwtExpiresIn,
     },
   });
-  liveEngine = createLiveEngine({ pool, logger: console });
+  liveEngine = createLiveEngine({
+    pool,
+    onBallPersisted: (event) => {
+      if (wsHub) {
+        wsHub.broadcastBall(event);
+      }
+    },
+    logger: console,
+  });
+  wsHub = createWebSocketHub({
+    matchService: liveEngine.matchService,
+    allowedOrigins: env.corsOrigins,
+    logger: console,
+  });
 } else {
   console.warn('[startup] DATABASE_URL is not set; /health will report database as not_configured.');
 }
 
 const app = createApp({ env, dbHealthCheck: checkDatabaseConnection, authService });
 
-// Using an explicit http.Server allows ws.WebSocketServer to share this port in Phase 5.
+// Using an explicit http.Server allows ws.WebSocketServer (noServer) to share this port.
 const server = http.createServer(app);
+if (wsHub) {
+  wsHub.attachToServer(server);
+}
 
 let shuttingDown = false;
 const shutdown = createGracefulShutdown({
   server,
   liveEngine,
+  wsHub,
   closePoolFn: closePool,
   logger: console,
 });

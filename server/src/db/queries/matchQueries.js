@@ -1,0 +1,273 @@
+import { AppError } from '../../utils/errors.js';
+import { assertValidEventType, getNextPosition } from '../../domain/cricketRules.js';
+
+export const ALLOWED_MATCH_STATUSES = Object.freeze([
+  'scheduled',
+  'live',
+  'completed',
+  'abandoned',
+]);
+
+const ALLOWED_MATCH_STATUS_SET = new Set(ALLOWED_MATCH_STATUSES);
+const MAX_SMALLINT = 32767;
+const MAX_COMMENTARY_LENGTH = 500;
+
+const MATCH_COLUMNS = 'id, title, status, created_at';
+const BALL_COLUMNS =
+  'id, match_id, seq, innings, over_number, ball_number, runs, extras, total_runs, event_type, commentary, created_at';
+
+const FIND_MATCH_BY_ID_SQL = `
+  SELECT ${MATCH_COLUMNS}
+  FROM matches
+  WHERE id = $1
+  LIMIT 1
+`;
+
+const LIST_MATCHES_SQL = `
+  SELECT ${MATCH_COLUMNS}
+  FROM matches
+  ORDER BY created_at DESC, id ASC
+`;
+
+const UPDATE_MATCH_STATUS_SQL = `
+  UPDATE matches
+  SET status = $2
+  WHERE id = $1
+  RETURNING ${MATCH_COLUMNS}
+`;
+
+const LOCK_MATCH_FOR_UPDATE_SQL = `
+  SELECT id, status
+  FROM matches
+  WHERE id = $1
+  FOR UPDATE
+`;
+
+const GET_LATEST_BALL_SQL = `
+  SELECT ${BALL_COLUMNS}
+  FROM balls
+  WHERE match_id = $1
+  ORDER BY seq DESC
+  LIMIT 1
+`;
+
+const GET_BALLS_FOR_MATCH_SQL = `
+  SELECT ${BALL_COLUMNS}
+  FROM balls
+  WHERE match_id = $1
+  ORDER BY seq ASC
+`;
+
+const INSERT_BALL_SQL = `
+  INSERT INTO balls (
+    match_id,
+    seq,
+    innings,
+    over_number,
+    ball_number,
+    runs,
+    extras,
+    total_runs,
+    event_type,
+    commentary
+  )
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+  RETURNING ${BALL_COLUMNS}
+`;
+
+function validateMatchId(matchId) {
+  if (typeof matchId !== 'string' || matchId.trim().length === 0) {
+    throw AppError.badRequest('Match ID must be a non-empty string');
+  }
+  return matchId.trim();
+}
+
+function validateMatchStatus(status) {
+  if (typeof status !== 'string' || !ALLOWED_MATCH_STATUS_SET.has(status)) {
+    throw AppError.badRequest(`Invalid match status: ${String(status)}`);
+  }
+  return status;
+}
+
+function validateNonNegativeSmallInt(value, fieldName) {
+  const resolved = value === undefined ? 0 : value;
+  if (!Number.isInteger(resolved) || resolved < 0 || resolved > MAX_SMALLINT) {
+    throw AppError.badRequest(`${fieldName} must be an integer between 0 and ${MAX_SMALLINT}`);
+  }
+  return resolved;
+}
+
+function validateCommentary(commentary) {
+  if (commentary === undefined || commentary === null) {
+    return null;
+  }
+  if (typeof commentary !== 'string') {
+    throw AppError.badRequest('commentary must be a string or null');
+  }
+  const trimmed = commentary.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  if (trimmed.length > MAX_COMMENTARY_LENGTH) {
+    throw AppError.badRequest(`commentary must be at most ${MAX_COMMENTARY_LENGTH} characters`);
+  }
+  return trimmed;
+}
+
+/**
+ * Validates only the allowed delivery attributes and ignores any caller-supplied
+ * seq, innings, over_number, ball_number, match_id, or total_runs.
+ */
+function validateDeliveryInput(delivery) {
+  if (!delivery || typeof delivery !== 'object' || Array.isArray(delivery)) {
+    throw AppError.badRequest('Delivery input must be an object');
+  }
+
+  let eventType;
+  try {
+    eventType = assertValidEventType(delivery.event_type);
+  } catch (err) {
+    throw AppError.badRequest(err.message);
+  }
+
+  const runs = validateNonNegativeSmallInt(delivery.runs, 'runs');
+  const extras = validateNonNegativeSmallInt(delivery.extras, 'extras');
+  const totalRuns = runs + extras;
+
+  if (totalRuns > MAX_SMALLINT) {
+    throw AppError.badRequest(`total_runs must not exceed ${MAX_SMALLINT}`);
+  }
+
+  const commentary = validateCommentary(delivery.commentary);
+
+  return {
+    event_type: eventType,
+    runs,
+    extras,
+    total_runs: totalRuns,
+    commentary,
+  };
+}
+
+/**
+ * Creates parameterized PostgreSQL query functions for matches and balls.
+ * Never publishes realtime events — callers emit after transaction commit.
+ */
+export function createMatchQueries({ db } = {}) {
+  if (!db || typeof db.query !== 'function' || typeof db.connect !== 'function') {
+    throw new TypeError('Database pool with query and connect methods is required');
+  }
+
+  async function findMatchById(matchId) {
+    const id = validateMatchId(matchId);
+    const result = await db.query(FIND_MATCH_BY_ID_SQL, [id]);
+    return result?.rows?.[0] || null;
+  }
+
+  async function listMatches() {
+    const result = await db.query(LIST_MATCHES_SQL, []);
+    return result?.rows || [];
+  }
+
+  async function updateMatchStatus(matchId, status) {
+    const id = validateMatchId(matchId);
+    const validStatus = validateMatchStatus(status);
+    const result = await db.query(UPDATE_MATCH_STATUS_SQL, [id, validStatus]);
+    return result?.rows?.[0] || null;
+  }
+
+  async function getLatestBallForMatch(matchId) {
+    const id = validateMatchId(matchId);
+    const result = await db.query(GET_LATEST_BALL_SQL, [id]);
+    return result?.rows?.[0] || null;
+  }
+
+  async function getBallsForMatch(matchId) {
+    const id = validateMatchId(matchId);
+    const result = await db.query(GET_BALLS_FOR_MATCH_SQL, [id]);
+    return result?.rows || [];
+  }
+
+  /**
+   * Inserts a ball inside a PostgreSQL transaction serialized per match via
+   * SELECT ... FROM matches WHERE id = $1 FOR UPDATE.
+   * Always computes seq, innings, over_number, ball_number, and total_runs server-side.
+   */
+  async function insertBallTx(matchId, delivery) {
+    const id = validateMatchId(matchId);
+    const validated = validateDeliveryInput(delivery);
+
+    const client = await db.connect();
+    let inTransaction = false;
+
+    try {
+      await client.query('BEGIN');
+      inTransaction = true;
+
+      const matchResult = await client.query(LOCK_MATCH_FOR_UPDATE_SQL, [id]);
+      const match = matchResult?.rows?.[0];
+      if (!match) {
+        throw AppError.notFound(`Match not found: ${id}`);
+      }
+
+      const latestResult = await client.query(GET_LATEST_BALL_SQL, [id]);
+      const latestBall = latestResult?.rows?.[0] || null;
+      const nextPosition = getNextPosition(latestBall);
+
+      const insertResult = await client.query(INSERT_BALL_SQL, [
+        id,
+        nextPosition.seq,
+        nextPosition.innings,
+        nextPosition.over_number,
+        nextPosition.ball_number,
+        validated.runs,
+        validated.extras,
+        validated.total_runs,
+        validated.event_type,
+        validated.commentary,
+      ]);
+
+      const insertedBall = insertResult?.rows?.[0];
+      if (!insertedBall) {
+        throw new AppError(500, 'INTERNAL_ERROR', 'Unable to persist ball');
+      }
+
+      await client.query('COMMIT');
+      inTransaction = false;
+      return insertedBall;
+    } catch (err) {
+      if (inTransaction) {
+        try {
+          await client.query('ROLLBACK');
+        } catch {
+          // Preserve the original failure rather than masking it with a rollback error.
+        }
+      }
+
+      if (err instanceof AppError) {
+        throw err;
+      }
+      if (err?.code === '23505') {
+        throw AppError.conflict('Ball sequence conflict for match');
+      }
+      if (err?.code === '23503') {
+        throw AppError.notFound(`Match not found: ${id}`);
+      }
+      if (err?.code === '23514') {
+        throw AppError.badRequest('Ball data violates a database constraint');
+      }
+      throw new AppError(500, 'INTERNAL_ERROR', 'Unable to persist ball');
+    } finally {
+      client.release();
+    }
+  }
+
+  return {
+    findMatchById,
+    listMatches,
+    updateMatchStatus,
+    getLatestBallForMatch,
+    getBallsForMatch,
+    insertBallTx,
+  };
+}

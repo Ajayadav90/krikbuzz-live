@@ -200,21 +200,7 @@ function createEmptyInningsSummary(inningsNumber) {
   };
 }
 
-/**
- * Pure score calculator deriving match totals, innings breakdowns, over totals,
- * prediction buckets, and next delivery coordinates from persisted ball records.
- * Sorts a shallow copy chronologically by `seq` without mutating the input array.
- */
-export function computeScore(balls = []) {
-  if (!Array.isArray(balls)) {
-    throw new TypeError('balls must be an array');
-  }
-
-  const orderedBalls = [...balls].sort((a, b) => {
-    if (!a || !b) return 0;
-    return a.seq - b.seq;
-  });
-
+function createScoreAccumulator() {
   const seenSeq = new Set();
   const inningsTotals = {
     1: createEmptyInningsSummary(1),
@@ -227,8 +213,10 @@ export function computeScore(balls = []) {
   let totalExtras = 0;
   let totalWickets = 0;
   let totalLegalBalls = 0;
+  let totalDeliveries = 0;
+  let lastBall = null;
 
-  for (const ball of orderedBalls) {
+  function addBall(ball) {
     const ballTotalRuns = validateBallRecord(ball);
 
     if (seenSeq.has(ball.seq)) {
@@ -242,6 +230,7 @@ export function computeScore(balls = []) {
     totalBatRuns += ball.runs;
     totalExtras += ball.extras;
     totalRuns += ballTotalRuns;
+    totalDeliveries += 1;
     if (wicket) totalWickets += 1;
     if (legal) totalLegalBalls += 1;
 
@@ -277,44 +266,112 @@ export function computeScore(balls = []) {
     overEntry.total_deliveries += 1;
     if (wicket) overEntry.wickets += 1;
     if (legal) overEntry.legal_balls += 1;
+
+    lastBall = ball;
   }
 
-  const overTotals = [...overMap.values()]
-    .sort((a, b) => a.innings - b.innings || a.over_number - b.over_number)
-    .map((over) => {
-      const completed = {
-        ...over,
-        is_complete: over.legal_balls >= BALLS_PER_OVER,
-        bucket: getPredictionBucket(over.total_runs),
-      };
-      inningsTotals[over.innings].overs_breakdown.push(completed);
-      return completed;
-    });
+  function snapshot(orderedBalls = null) {
+    const inningsSnapshot = {
+      1: { ...inningsTotals[1], overs_breakdown: [] },
+      2: { ...inningsTotals[2], overs_breakdown: [] },
+    };
 
-  for (const inningsNumber of [1, 2]) {
-    const summary = inningsTotals[inningsNumber];
-    summary.overs = formatOvers(summary.legal_balls);
-    summary.run_rate = calculateRunRate(summary.total_runs, summary.legal_balls);
+    const overTotals = [...overMap.values()]
+      .sort((a, b) => a.innings - b.innings || a.over_number - b.over_number)
+      .map((over) => {
+        const completed = {
+          ...over,
+          is_complete: over.legal_balls >= BALLS_PER_OVER,
+          bucket: getPredictionBucket(over.total_runs),
+        };
+        inningsSnapshot[over.innings].overs_breakdown.push(completed);
+        return completed;
+      });
+
+    for (const inningsNumber of [1, 2]) {
+      const summary = inningsSnapshot[inningsNumber];
+      summary.overs = formatOvers(summary.legal_balls);
+      summary.run_rate = calculateRunRate(summary.total_runs, summary.legal_balls);
+    }
+
+    const nextPosition = getNextPosition(lastBall);
+
+    const result = {
+      runs: totalBatRuns,
+      extras: totalExtras,
+      total_runs: totalRuns,
+      wickets: totalWickets,
+      legal_balls: totalLegalBalls,
+      total_deliveries: totalDeliveries,
+      overs: formatOvers(totalLegalBalls),
+      run_rate: calculateRunRate(totalRuns, totalLegalBalls),
+      last_seq: lastBall ? lastBall.seq : 0,
+      current_innings: lastBall ? lastBall.innings : DEFAULT_INNINGS,
+      current_over: nextPosition.over_number,
+      current_ball: nextPosition.ball_number,
+      innings: inningsSnapshot,
+      over_totals: overTotals,
+    };
+
+    if (orderedBalls !== null) {
+      result.ordered_balls = orderedBalls;
+    }
+
+    return result;
   }
 
-  const lastBall = orderedBalls.length > 0 ? orderedBalls[orderedBalls.length - 1] : null;
-  const nextPosition = getNextPosition(lastBall);
+  return { addBall, snapshot };
+}
 
-  return {
-    runs: totalBatRuns,
-    extras: totalExtras,
-    total_runs: totalRuns,
-    wickets: totalWickets,
-    legal_balls: totalLegalBalls,
-    total_deliveries: orderedBalls.length,
-    overs: formatOvers(totalLegalBalls),
-    run_rate: calculateRunRate(totalRuns, totalLegalBalls),
-    last_seq: lastBall ? lastBall.seq : 0,
-    current_innings: lastBall ? lastBall.innings : DEFAULT_INNINGS,
-    current_over: nextPosition.over_number,
-    current_ball: nextPosition.ball_number,
-    innings: inningsTotals,
-    over_totals: overTotals,
-    ordered_balls: orderedBalls,
-  };
+function sortBallsChronologically(balls) {
+  if (!Array.isArray(balls)) {
+    throw new TypeError('balls must be an array');
+  }
+  return [...balls].sort((a, b) => {
+    if (!a || !b) return 0;
+    return a.seq - b.seq;
+  });
+}
+
+/**
+ * Pure score calculator deriving match totals, innings breakdowns, over totals,
+ * prediction buckets, and next delivery coordinates from persisted ball records.
+ * Sorts a shallow copy chronologically by `seq` without mutating the input array.
+ */
+export function computeScore(balls = []) {
+  const orderedBalls = sortBallsChronologically(balls);
+  const accumulator = createScoreAccumulator();
+
+  for (const ball of orderedBalls) {
+    accumulator.addBall(ball);
+  }
+
+  return accumulator.snapshot(orderedBalls);
+}
+
+/**
+ * Computes cumulative score snapshots for every ball with `seq > sinceSeq` in a
+ * single chronological pass, reusing the exact same accumulator as computeScore().
+ * Omits `ordered_balls` inside each snapshot to prevent O(N^2) payload growth on replay.
+ */
+export function computeScoreSnapshots(balls = [], sinceSeq = 0) {
+  if (!Number.isSafeInteger(sinceSeq) || sinceSeq < 0) {
+    throw new TypeError('sinceSeq must be a non-negative safe integer');
+  }
+
+  const orderedBalls = sortBallsChronologically(balls);
+  const accumulator = createScoreAccumulator();
+  const snapshots = [];
+
+  for (const ball of orderedBalls) {
+    accumulator.addBall(ball);
+    if (ball.seq > sinceSeq) {
+      snapshots.push({
+        ball,
+        score: accumulator.snapshot(null),
+      });
+    }
+  }
+
+  return snapshots;
 }

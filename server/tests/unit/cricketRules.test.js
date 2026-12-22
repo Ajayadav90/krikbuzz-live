@@ -8,6 +8,7 @@ import {
   assertValidEventType,
   calculateRunRate,
   computeScore,
+  computeScoreSnapshots,
   formatOvers,
   getNextPosition,
   getPredictionBucket,
@@ -334,5 +335,53 @@ describe('computeScore', () => {
       () => computeScore([makeBall({ seq: 1, event_type: 'INVALID' })]),
       /Invalid event_type/
     );
+  });
+});
+
+describe('computeScoreSnapshots', () => {
+  it('matches computeScore() prefix-by-prefix while accounting for earlier wides, no-balls, and wickets', () => {
+    const balls = [
+      makeBall({ seq: 1, over_number: 0, ball_number: 1, event_type: 'WIDE', extras: 1 }),
+      makeBall({ seq: 2, over_number: 0, ball_number: 1, event_type: 'NO_BALL', runs: 1, extras: 1 }),
+      makeBall({ seq: 3, over_number: 0, ball_number: 1, event_type: 'WICKET' }),
+      makeBall({ seq: 4, over_number: 0, ball_number: 2, event_type: 'FOUR', runs: 4 }),
+      makeBall({ seq: 5, over_number: 0, ball_number: 3, event_type: 'SIX', runs: 6 }),
+      makeBall({ seq: 6, over_number: 0, ball_number: 4, event_type: 'DOT' }),
+    ];
+
+    // Pass unsorted input to verify chronological sorting does not mutate caller array.
+    const shuffled = [balls[4], balls[1], balls[5], balls[0], balls[3], balls[2]];
+    const snapshots = computeScoreSnapshots(shuffled, 3);
+
+    assert.equal(snapshots.length, 3);
+    assert.deepEqual(snapshots.map((s) => s.ball.seq), [4, 5, 6]);
+
+    for (let i = 0; i < snapshots.length; i += 1) {
+      const targetSeq = snapshots[i].ball.seq;
+      const expected = computeScore(balls.slice(0, targetSeq));
+      const { ordered_balls: _omitted, ...expectedWithoutHistory } = expected;
+
+      assert.deepEqual(snapshots[i].score, expectedWithoutHistory);
+      assert.equal('ordered_balls' in snapshots[i].score, false);
+    }
+
+    // Confirm earlier snapshots were not mutated by later balls.
+    assert.equal(snapshots[0].score.total_runs, 7);
+    assert.equal(snapshots[0].score.wickets, 1);
+    assert.equal(snapshots[0].score.overs, '0.2');
+    assert.equal(snapshots[1].score.total_runs, 13);
+    assert.equal(snapshots[1].score.overs, '0.3');
+    assert.equal(snapshots[2].score.total_runs, 13);
+    assert.equal(snapshots[2].score.overs, '0.4');
+  });
+
+  it('returns empty array on empty history or when sinceSeq covers all balls and validates sinceSeq', () => {
+    const balls = [makeBall({ seq: 1, event_type: 'RUN', runs: 1 })];
+    assert.deepEqual(computeScoreSnapshots([], 0), []);
+    assert.deepEqual(computeScoreSnapshots(balls, 1), []);
+    assert.deepEqual(computeScoreSnapshots(balls, 5), []);
+
+    assert.throws(() => computeScoreSnapshots(balls, -1), /non-negative safe integer/);
+    assert.throws(() => computeScoreSnapshots(balls, 1.5), /non-negative safe integer/);
   });
 });

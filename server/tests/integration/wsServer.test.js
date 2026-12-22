@@ -5,6 +5,7 @@ import { WebSocket } from 'ws';
 import { createWebSocketHub } from '../../src/ws/wsServer.js';
 import { createMatchService } from '../../src/services/matchService.js';
 import { createMatchQueries } from '../../src/db/queries/matchQueries.js';
+import { computeScore } from '../../src/domain/cricketRules.js';
 import { AppError } from '../../src/utils/errors.js';
 
 function createDeferred() {
@@ -248,14 +249,107 @@ describe('wsServer integration', () => {
       await waitForCount(cSince.messages, 2);
       assert.deepEqual(cSince.messages.map((m) => m.seq), [2, 3]);
 
-      // Confirm parameterized replay SQL used WHERE match_id = $1 AND seq > $2 ORDER BY seq ASC.
-      const replayQueries = mock.queriesSeen.filter((q) => q.sql.includes('AND seq > $2'));
+      // Confirm single consistent ordered history query was used per replay connection.
+      const replayQueries = mock.queriesSeen.filter((q) =>
+        q.sql.includes('FROM balls WHERE match_id = $1 ORDER BY seq ASC')
+      );
       assert.equal(replayQueries.length, 2);
-      assert.deepEqual(replayQueries[0].params, ['demo', 0]);
-      assert.deepEqual(replayQueries[1].params, ['demo', 1]);
+      assert.deepEqual(replayQueries[0].params, ['demo']);
+      assert.deepEqual(replayQueries[1].params, ['demo']);
 
       cAll.ws.close();
       cSince.ws.close();
+    } finally {
+      await closeAll();
+    }
+  });
+
+  it('delivers authoritative cumulative score snapshots for each replayed ball including wides, no-balls, and wickets', async () => {
+    const balls = [
+      { id: 'b1', match_id: 'demo', seq: 1, innings: 1, over_number: 0, ball_number: 1, runs: 0, extras: 1, total_runs: 1, event_type: 'WIDE' },
+      { id: 'b2', match_id: 'demo', seq: 2, innings: 1, over_number: 0, ball_number: 1, runs: 2, extras: 1, total_runs: 3, event_type: 'NO_BALL' },
+      { id: 'b3', match_id: 'demo', seq: 3, innings: 1, over_number: 0, ball_number: 1, runs: 0, extras: 0, total_runs: 0, event_type: 'WICKET' },
+      { id: 'b4', match_id: 'demo', seq: 4, innings: 1, over_number: 0, ball_number: 2, runs: 4, extras: 0, total_runs: 4, event_type: 'FOUR' },
+      { id: 'b5', match_id: 'demo', seq: 5, innings: 1, over_number: 0, ball_number: 3, runs: 6, extras: 0, total_runs: 6, event_type: 'SIX' },
+    ];
+    const mock = createInMemoryMatchDb({ balls });
+    let hub;
+    const matchService = createMatchService({
+      db: mock.db,
+      onBallPersisted: (evt) => hub.broadcastBall(evt),
+      logger: createSilentLogger(),
+    });
+    hub = createWebSocketHub({
+      matchService,
+      logger: createSilentLogger(),
+    });
+
+    const { baseUrl, closeAll } = await startTestServer(hub);
+    try {
+      const client = await connectClient(`${baseUrl}/ws?matchId=demo&since=3`);
+      await waitForCount(client.messages, 2);
+
+      assert.deepEqual(client.messages.map((m) => m.seq), [4, 5]);
+
+      for (const msg of client.messages) {
+        const expected = computeScore(balls.slice(0, msg.seq));
+        const { ordered_balls: _omitted, ...expectedScore } = expected;
+        assert.deepEqual(msg.score, expectedScore);
+      }
+
+      assert.equal(client.messages[0].score.total_runs, 8);
+      assert.equal(client.messages[0].score.wickets, 1);
+      assert.equal(client.messages[0].score.extras, 2);
+      assert.equal(client.messages[0].score.overs, '0.2');
+
+      assert.equal(client.messages[1].score.total_runs, 14);
+      assert.equal(client.messages[1].score.wickets, 1);
+      assert.equal(client.messages[1].score.overs, '0.3');
+
+      // Live delivery after replay retains full authoritative score from matchService.
+      await matchService.recordBall('demo', { event_type: 'RUN', runs: 1, extras: 0 });
+      await waitForCount(client.messages, 3);
+      assert.equal(client.messages[2].seq, 6);
+      assert.equal(client.messages[2].score.total_runs, 15);
+      assert.equal(client.messages[2].score.overs, '0.4');
+      assert.equal(client.messages[2].score.ordered_balls.length, 6);
+
+      client.ws.close();
+    } finally {
+      await closeAll();
+    }
+  });
+
+  it('handles empty replay cleanly (no balls or since >= latestSeq) and delivers subsequent live balls', async () => {
+    const mock = createInMemoryMatchDb({
+      balls: [
+        { id: 'b1', match_id: 'demo', seq: 1, innings: 1, over_number: 0, ball_number: 1, runs: 4, extras: 0, total_runs: 4, event_type: 'FOUR' },
+      ],
+    });
+    let hub;
+    const matchService = createMatchService({
+      db: mock.db,
+      onBallPersisted: (evt) => hub.broadcastBall(evt),
+      logger: createSilentLogger(),
+    });
+    hub = createWebSocketHub({
+      matchService,
+      logger: createSilentLogger(),
+    });
+
+    const { baseUrl, closeAll } = await startTestServer(hub);
+    try {
+      const client = await connectClient(`${baseUrl}/ws?matchId=demo&since=1`);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      assert.equal(client.messages.length, 0);
+
+      await matchService.recordBall('demo', { event_type: 'RUN', runs: 2, extras: 0 });
+      await waitForCount(client.messages, 1);
+      assert.equal(client.messages[0].seq, 2);
+      assert.equal(client.messages[0].score.total_runs, 6);
+      assert.equal(client.messages[0].score.overs, '0.2');
+
+      client.ws.close();
     } finally {
       await closeAll();
     }
@@ -330,11 +424,14 @@ describe('wsServer integration', () => {
       async getMatch(id) {
         return { id, status: 'live' };
       },
-      async getBallsAfterSeq(_id, _since) {
+      async getReplayBallsAfterSeq(_id, _since) {
         replayStarted.resolve();
         await replayGate.promise;
-        // Replay contains seq 2 and overlaps live seq 3.
-        return [makeBall(2), makeBall(3)];
+        // Replay contains seq 2 and overlaps live seq 3 with authoritative score snapshots.
+        return [
+          { ball: makeBall(2), score: { total_runs: 2, last_seq: 2 } },
+          { ball: makeBall(3), score: { total_runs: 3, last_seq: 3 } },
+        ];
       },
     };
 
@@ -349,18 +446,21 @@ describe('wsServer integration', () => {
       await replayStarted.promise;
 
       // While replay query is still pending, live commits 3 (overlap) and 4 (new).
-      hub.broadcastBall({ matchId: 'demo', ball: makeBall(3), score: { total_runs: 3 } });
-      hub.broadcastBall({ matchId: 'demo', ball: makeBall(4), score: { total_runs: 4 } });
+      hub.broadcastBall({ matchId: 'demo', ball: makeBall(3), score: { total_runs: 3, last_seq: 3, live: true } });
+      hub.broadcastBall({ matchId: 'demo', ball: makeBall(4), score: { total_runs: 4, last_seq: 4, live: true } });
 
       // Now release replay -> buffer drains synchronously and deduplicates seq 3.
       replayGate.resolve();
 
       await waitForCount(client.messages, 3);
       // Confirm subsequent live event 5 arrives cleanly after switching to live mode.
-      hub.broadcastBall({ matchId: 'demo', ball: makeBall(5), score: { total_runs: 5 } });
+      hub.broadcastBall({ matchId: 'demo', ball: makeBall(5), score: { total_runs: 5, last_seq: 5, live: true } });
       await waitForCount(client.messages, 4);
 
       assert.deepEqual(client.messages.map((m) => m.seq), [2, 3, 4, 5]);
+      assert.deepEqual(client.messages.map((m) => m.score.total_runs), [2, 3, 4, 5]);
+      assert.equal(client.messages[2].score.live, true);
+      assert.equal(client.messages[3].score.live, true);
       client.ws.close();
     } finally {
       await closeAll();

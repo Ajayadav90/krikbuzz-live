@@ -1,5 +1,5 @@
 import { AppError } from '../utils/errors.js';
-import { computeScore } from '../domain/cricketRules.js';
+import { computeScore, computeScoreSnapshots } from '../domain/cricketRules.js';
 import {
   ALLOWED_MATCH_STATUSES,
   createMatchQueries,
@@ -49,6 +49,7 @@ export function createMatchService({
   onBallPersisted = () => {},
   matchQueries = null,
   computeScoreFn = computeScore,
+  computeScoreSnapshotsFn = computeScoreSnapshots,
   logger = console,
 } = {}) {
   if (typeof onBallPersisted !== 'function') {
@@ -56,6 +57,9 @@ export function createMatchService({
   }
   if (typeof computeScoreFn !== 'function') {
     throw new TypeError('computeScoreFn must be a function');
+  }
+  if (typeof computeScoreSnapshotsFn !== 'function') {
+    throw new TypeError('computeScoreSnapshotsFn must be a function');
   }
 
   const queries = matchQueries ?? createMatchQueries({ db });
@@ -99,6 +103,23 @@ export function createMatchService({
       () => queries.getBallsAfterSeq(id, sinceSeq),
       'Unable to load match balls'
     );
+  }
+
+  /**
+   * Loads committed match history once (single SELECT ... ORDER BY seq ASC snapshot)
+   * and returns [{ ball, score }] for all deliveries with seq > sinceSeq, with each
+   * score snapshot reflecting the cumulative match state through that ball.
+   */
+  async function getReplayBallsAfterSeq(matchId, sinceSeq = 0) {
+    const id = validateMatchId(matchId);
+    if (!Number.isSafeInteger(sinceSeq) || sinceSeq < 0) {
+      throw AppError.badRequest('since must be a non-negative safe integer');
+    }
+    const allBalls = await runQuerySafely(
+      () => queries.getBallsForMatch(id),
+      'Unable to load match balls'
+    );
+    return computeScoreSnapshotsFn(allBalls, sinceSeq);
   }
 
   /**
@@ -189,6 +210,7 @@ export function createMatchService({
     getMatch,
     listMatches,
     getBallsAfterSeq,
+    getReplayBallsAfterSeq,
     getMatchState,
     setMatchStatus,
     recordBall,

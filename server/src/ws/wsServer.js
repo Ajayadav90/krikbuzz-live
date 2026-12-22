@@ -54,9 +54,12 @@ export function createWebSocketHub({
   if (
     !matchService ||
     typeof matchService.getMatch !== 'function' ||
-    typeof matchService.getBallsAfterSeq !== 'function'
+    (typeof matchService.getReplayBallsAfterSeq !== 'function' &&
+      typeof matchService.getBallsAfterSeq !== 'function')
   ) {
-    throw new TypeError('matchService with getMatch and getBallsAfterSeq methods is required');
+    throw new TypeError(
+      'matchService with getMatch and getReplayBallsAfterSeq (or getBallsAfterSeq) methods is required'
+    );
   }
   if (!Number.isInteger(maxBufferSize) || maxBufferSize < 1) {
     throw new TypeError('maxBufferSize must be a positive integer');
@@ -188,9 +191,14 @@ export function createWebSocketHub({
     ws.on('close', onCleanup);
     ws.on('error', onCleanup);
 
-    let missedBalls;
+    let replayEntries;
     try {
-      missedBalls = await matchService.getBallsAfterSeq(matchId, since);
+      if (typeof matchService.getReplayBallsAfterSeq === 'function') {
+        replayEntries = await matchService.getReplayBallsAfterSeq(matchId, since);
+      } else {
+        const missedBalls = await matchService.getBallsAfterSeq(matchId, since);
+        replayEntries = missedBalls.map((ball) => ({ ball, score: {} }));
+      }
     } catch (err) {
       logger.error(`[ws] Replay failed for match ${matchId}: ${getSafeErrorTag(err)}`);
       cleanupClient(client);
@@ -205,16 +213,21 @@ export function createWebSocketHub({
       return;
     }
 
-    const orderedReplay = [...missedBalls].sort((a, b) => a.seq - b.seq);
-    for (const ball of orderedReplay) {
+    const orderedReplay = [...replayEntries].sort((a, b) => a.ball.seq - b.ball.seq);
+    for (const entry of orderedReplay) {
       if (client.closed || ws.readyState !== WebSocket.OPEN) {
         cleanupClient(client);
         return;
       }
+      const ball = entry?.ball;
       if (!ball || !Number.isSafeInteger(ball.seq) || ball.seq <= client.lastSentSeq) {
         continue;
       }
-      const message = buildBallMessage({ matchId, ball, score: {} });
+      const message = buildBallMessage({
+        matchId,
+        ball,
+        score: entry?.score ?? {},
+      });
       client.lastSentSeq = ball.seq;
       sendJson(client, message);
     }

@@ -4,10 +4,16 @@ import { parseEnv } from './config/env.js';
 import { initPool, checkDatabaseConnection, closePool } from './db/pool.js';
 import { createAuthService } from './services/authService.js';
 import { createApp } from './app.js';
+import {
+  createGracefulShutdown,
+  createLiveEngine,
+  getSafeErrorTag,
+} from './liveEngine.js';
 
 const env = parseEnv(process.env);
 
 let authService;
+let liveEngine = null;
 if (env.databaseUrl) {
   const pool = initPool(env.databaseUrl);
   authService = createAuthService({
@@ -17,6 +23,7 @@ if (env.databaseUrl) {
       jwtExpiresIn: env.jwtExpiresIn,
     },
   });
+  liveEngine = createLiveEngine({ pool, logger: console });
 } else {
   console.warn('[startup] DATABASE_URL is not set; /health will report database as not_configured.');
 }
@@ -26,22 +33,69 @@ const app = createApp({ env, dbHealthCheck: checkDatabaseConnection, authService
 // Using an explicit http.Server allows ws.WebSocketServer to share this port in Phase 5.
 const server = http.createServer(app);
 
-server.listen(env.port, () => {
-  console.log(`[startup] Krikbuzz Live API listening on http://localhost:${env.port} (${env.nodeEnv})`);
+let shuttingDown = false;
+const shutdown = createGracefulShutdown({
+  server,
+  liveEngine,
+  closePoolFn: closePool,
+  logger: console,
 });
 
-async function shutdown(signal) {
-  console.log(`[shutdown] Received ${signal}; closing server and PostgreSQL pool...`);
-  server.close(async () => {
+function requestShutdown(signal) {
+  shuttingDown = true;
+  return shutdown(signal);
+}
+
+process.on('SIGINT', () => {
+  requestShutdown('SIGINT');
+});
+process.on('SIGTERM', () => {
+  requestShutdown('SIGTERM');
+});
+
+async function startServer() {
+  if (liveEngine) {
     try {
-      await closePool();
-      process.exit(0);
+      const { match, startResult } = await liveEngine.startDemoMatch();
+      if (startResult.reason === 'shutting_down' || shuttingDown) {
+        return;
+      }
+      console.log(
+        `[startup] Demo match '${match.id}' status is '${match.status}'; simulator started: ${startResult.started}.`
+      );
     } catch (err) {
-      console.error('[shutdown] Error closing PostgreSQL pool:', err);
-      process.exit(1);
+      console.error(`[startup] Failed to start demo live match engine (${getSafeErrorTag(err)}).`);
+      await requestShutdown('STARTUP_FAILURE');
+      process.exitCode = 1;
+      return;
     }
+  } else {
+    console.warn('[startup] Live match engine skipped because DATABASE_URL is not configured.');
+  }
+
+  if (shuttingDown) {
+    return;
+  }
+
+  await new Promise((resolve) => {
+    const onError = async (err) => {
+      console.error(`[startup] Failed to bind HTTP server (${getSafeErrorTag(err)}).`);
+      await requestShutdown('LISTEN_FAILURE');
+      process.exitCode = 1;
+      resolve();
+    };
+
+    server.once('error', onError);
+    server.listen(env.port, () => {
+      server.removeListener('error', onError);
+      console.log(`[startup] Krikbuzz Live API listening on http://localhost:${env.port} (${env.nodeEnv})`);
+      resolve();
+    });
   });
 }
 
-process.on('SIGINT', () => shutdown('SIGINT'));
-process.on('SIGTERM', () => shutdown('SIGTERM'));
+startServer().catch(async (err) => {
+  console.error(`[startup] Unexpected startup error (${getSafeErrorTag(err)}).`);
+  await requestShutdown('STARTUP_FAILURE');
+  process.exitCode = 1;
+});

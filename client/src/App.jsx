@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { useMatchSocket } from './hooks/useMatchSocket.js';
 import { usePredictions } from './hooks/usePredictions.js';
 import { useChat } from './hooks/useChat.js';
+import { useAiAssistant } from './hooks/useAiAssistant.js';
 import AppHeader from './components/layout/AppHeader.jsx';
 import MobileTabs, { DEFAULT_TABS } from './components/layout/MobileTabs.jsx';
 import StatusBanner from './components/ui/StatusBanner.jsx';
@@ -13,42 +14,8 @@ import OverBreakdown from './components/match/OverBreakdown.jsx';
 import PredictionPanel from './components/predictions/PredictionPanel.jsx';
 import LeaderboardCard from './components/predictions/LeaderboardCard.jsx';
 import ChatPanel from './components/chat/ChatPanel.jsx';
+import AiAssistantPanel from './components/ai/AiAssistantPanel.jsx';
 import AuthModal from './components/auth/AuthModal.jsx';
-
-function PlaceholderCard({
-  id,
-  headingId,
-  eyebrow,
-  title,
-  description,
-  phaseLabel,
-  className = '',
-  children = null,
-}) {
-  return (
-    <section
-      id={id}
-      aria-labelledby={headingId}
-      className={`rounded-2xl border border-slate-800 bg-slate-900/70 p-5 shadow-lg shadow-black/20 ${className}`}
-    >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-            {eyebrow}
-          </p>
-          <h2 id={headingId} className="mt-1 text-lg font-semibold text-white">
-            {title}
-          </h2>
-        </div>
-        <span className="shrink-0 rounded-full border border-slate-700 bg-slate-950/70 px-2.5 py-1 text-[11px] font-medium text-slate-300">
-          {phaseLabel}
-        </span>
-      </div>
-      <p className="mt-2.5 text-sm leading-6 text-slate-400">{description}</p>
-      {children}
-    </section>
-  );
-}
 
 function getConnectionBanner({ status, error, hasScore, reconnect }) {
   if (status === 'connecting') {
@@ -102,6 +69,7 @@ function MatchWorkspace() {
   const { user, isAuthenticated, logout, sessionNotice, clearSessionNotice } = useAuth();
   const predictions = usePredictions({ matchId, isAuthenticated });
   const chat = useChat({ matchId, isAuthenticated });
+  const ai = useAiAssistant({ matchId });
 
   const leaderboardEventRef = useRef(predictions.applyLeaderboardEvent);
   leaderboardEventRef.current = predictions.applyLeaderboardEvent;
@@ -249,18 +217,23 @@ function MatchWorkspace() {
             </div>
 
             <div className={`${isVisibleOnMobile('ai')} lg:block`}>
-              <PlaceholderCard
-                id="section-ai"
-                headingId="heading-ai"
-                eyebrow="AI Insights"
-                title="Cricket Assistant &amp; Innings Summary"
-                description="Ask grounded questions about the current match and read AI-generated innings 1 and innings 2 summaries."
-                phaseLabel="Phase 7.7"
-              >
-                <div className="mt-4 rounded-xl border border-dashed border-slate-700/80 bg-slate-950/40 p-4 text-center text-sm text-slate-400">
-                  AI Q&amp;A and innings summary placeholder.
-                </div>
-              </PlaceholderCard>
+              <AiAssistantPanel
+                question={ai.question}
+                onQuestionChange={ai.setQuestion}
+                qaHistory={ai.qaHistory}
+                isAsking={ai.isAsking}
+                askError={ai.askError}
+                askErrorKind={ai.askErrorKind}
+                cooldownSeconds={ai.cooldownSeconds}
+                onAsk={ai.askQuestion}
+                onClearAskError={ai.clearAskError}
+                selectedInnings={ai.selectedInnings}
+                onSelectInnings={ai.setSelectedInnings}
+                summary={ai.summary}
+                summaryLoading={ai.summaryLoading}
+                summaryError={ai.summaryError}
+                onRefreshSummary={ai.refreshSummary}
+              />
             </div>
           </div>
         </div>
@@ -268,8 +241,8 @@ function MatchWorkspace() {
 
       <footer className="border-t border-slate-800/80 bg-slate-950/80">
         <div className="mx-auto flex max-w-7xl flex-col gap-1 px-4 py-4 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <span>Krikbuzz Live — Live Chat &amp; Predictions (Phase 7.6)</span>
-          <span>AI Assistant &amp; Summary arrive in Phase 7.7</span>
+          <span>Krikbuzz Live — Live Cricket, Predictions, Chat &amp; AI</span>
+          <span>Powered by real-time PostgreSQL &amp; WebSockets</span>
         </div>
       </footer>
 

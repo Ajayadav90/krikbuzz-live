@@ -171,5 +171,118 @@ describe('buildMatchContext', () => {
     });
     assert.equal(ctx.event_counts.DOT, 0);
     assert.equal(ctx.event_counts.SIX, 0);
+    assert.deepEqual(ctx.match_state, {
+      phase: 'NOT_STARTED',
+      active_innings: 1,
+      is_innings_break: false,
+      target: null,
+      runs_needed: null,
+      is_match_complete: false,
+      completion_reason: null,
+    });
+  });
+
+  it('exposes accurate match_state across innings 1, innings break, active chase, target reached, and all-out', () => {
+    const match = { id: 'm2', title: 'Two Innings', status: 'live' };
+
+    // Innings 1 active (9 wickets, 10 runs).
+    const inn1Balls = [
+      ...makeBallsFromEvents([
+        { innings: 1, event_type: 'SIX', runs: 6 },
+        { innings: 1, event_type: 'FOUR', runs: 4 },
+        ...Array.from({ length: 9 }, () => ({ innings: 1, event_type: 'WICKET' })),
+      ]),
+    ];
+    const c1 = buildMatchContext({ match, balls: inn1Balls });
+    assert.deepEqual(c1.match_state, {
+      phase: 'INNINGS_1',
+      active_innings: 1,
+      is_innings_break: false,
+      target: null,
+      runs_needed: null,
+      is_match_complete: false,
+      completion_reason: null,
+    });
+
+    // 10th wicket -> innings break, target 11.
+    const breakBalls = [
+      ...inn1Balls,
+      { id: 'b-12', match_id: 'm2', seq: 12, innings: 1, over_number: 1, ball_number: 6, runs: 0, extras: 0, total_runs: 0, event_type: 'WICKET' },
+    ];
+    const cBreak = buildMatchContext({ match, balls: breakBalls });
+    assert.deepEqual(cBreak.match_state, {
+      phase: 'INNINGS_BREAK',
+      active_innings: 2,
+      is_innings_break: true,
+      target: 11,
+      runs_needed: 11,
+      is_match_complete: false,
+      completion_reason: null,
+    });
+
+    // Active innings 2 chase (4 runs scored, 7 needed).
+    const chaseBalls = [
+      ...breakBalls,
+      { id: 'b-13', match_id: 'm2', seq: 13, innings: 2, over_number: 0, ball_number: 1, runs: 4, extras: 0, total_runs: 4, event_type: 'FOUR' },
+    ];
+    const cChase = buildMatchContext({ match, balls: chaseBalls });
+    assert.deepEqual(cChase.match_state, {
+      phase: 'INNINGS_2',
+      active_innings: 2,
+      is_innings_break: false,
+      target: 11,
+      runs_needed: 7,
+      is_match_complete: false,
+      completion_reason: null,
+    });
+
+    // Target reached (4 + 6 + 1 = 11).
+    const wonBalls = [
+      ...chaseBalls,
+      { id: 'b-14', match_id: 'm2', seq: 14, innings: 2, over_number: 0, ball_number: 2, runs: 6, extras: 0, total_runs: 6, event_type: 'SIX' },
+      { id: 'b-15', match_id: 'm2', seq: 15, innings: 2, over_number: 0, ball_number: 3, runs: 1, extras: 0, total_runs: 1, event_type: 'RUN' },
+    ];
+    const cWon = buildMatchContext({ match: { ...match, status: 'completed' }, balls: wonBalls });
+    assert.deepEqual(cWon.match_state, {
+      phase: 'COMPLETED',
+      active_innings: 2,
+      is_innings_break: false,
+      target: 11,
+      runs_needed: 0,
+      is_match_complete: true,
+      completion_reason: 'target_reached',
+    });
+
+    // Innings 2 all out below target.
+    const lostBalls = [
+      ...breakBalls,
+      ...Array.from({ length: 10 }, (_, i) => ({
+        id: `b-w-${i}`,
+        match_id: 'm2',
+        seq: 13 + i,
+        innings: 2,
+        over_number: Math.floor(i / 6),
+        ball_number: (i % 6) + 1,
+        runs: 0,
+        extras: 0,
+        total_runs: 0,
+        event_type: 'WICKET',
+      })),
+    ];
+    const cLost = buildMatchContext({ match: { ...match, status: 'completed' }, balls: lostBalls });
+    assert.deepEqual(cLost.match_state, {
+      phase: 'COMPLETED',
+      active_innings: 2,
+      is_innings_break: false,
+      target: 11,
+      runs_needed: null,
+      is_match_complete: true,
+      completion_reason: 'all_out',
+    });
+
+    // Externally completed match without 10 wickets or target reached must NOT invent a reason.
+    const cExternal = buildMatchContext({ match: { ...match, status: 'completed' }, balls: inn1Balls });
+    assert.equal(cExternal.match_state.is_match_complete, true);
+    assert.equal(cExternal.match_state.completion_reason, null);
   });
 });

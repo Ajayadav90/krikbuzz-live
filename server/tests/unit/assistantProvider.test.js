@@ -317,6 +317,108 @@ describe('createMockAssistantProvider', () => {
     });
     assert.ok((await mock.answerQuestion({ context: emptyCtx, question: 'Score?' })).includes('no deliveries have been bowled'));
   });
+
+  it('uses active innings score (not combined totals) and reports target/runs needed across break, chase, win, and all-out', async () => {
+    const mock = createMockAssistantProvider();
+
+    // Innings break (120/10 -> target 121)
+    const breakCtx = createSampleContext({
+      match_state: {
+        phase: 'INNINGS_BREAK',
+        active_innings: 2,
+        is_innings_break: true,
+        target: 121,
+        runs_needed: 121,
+        is_match_complete: false,
+        completion_reason: null,
+      },
+      innings: {
+        1: { innings: 1, runs: 112, extras: 8, total_runs: 120, wickets: 10, legal_balls: 86, total_deliveries: 88, overs: '14.2', run_rate: 8.37 },
+        2: { innings: 2, runs: 0, extras: 0, total_runs: 0, wickets: 0, legal_balls: 0, total_deliveries: 0, overs: '0.0', run_rate: 0 },
+      },
+    });
+    const breakAns = await mock.answerQuestion({ context: breakCtx, question: 'Score?' });
+    assert.ok(breakAns.includes('120/10'));
+    assert.ok(breakAns.includes('target for innings 2 is 121'));
+
+    // Active innings 2 chase (combined score 164/12, innings 2 own score 44/2, need 77)
+    const chaseCtx = createSampleContext({
+      score: {
+        runs: 153, extras: 11, total_runs: 164, wickets: 12, legal_balls: 113, total_deliveries: 116,
+        overs: '18.5', run_rate: 8.71, last_seq: 116, current_innings: 2, current_over: 4, current_ball: 4,
+      },
+      match_state: {
+        phase: 'INNINGS_2',
+        active_innings: 2,
+        is_innings_break: false,
+        target: 121,
+        runs_needed: 77,
+        is_match_complete: false,
+        completion_reason: null,
+      },
+      innings: {
+        1: { innings: 1, runs: 112, extras: 8, total_runs: 120, wickets: 10, legal_balls: 86, total_deliveries: 88, overs: '14.2', run_rate: 8.37 },
+        2: { innings: 2, runs: 41, extras: 3, total_runs: 44, wickets: 2, legal_balls: 27, total_deliveries: 28, overs: '4.3', run_rate: 9.78 },
+      },
+      notable_overs: {
+        highest_scoring_over: null,
+        lowest_scoring_completed_over: null,
+        wicket_overs: [
+          { innings: 1, over_number: 2, wickets: 3 },
+          { innings: 2, over_number: 1, wickets: 2 },
+        ],
+      },
+    });
+    const chaseAns = await mock.answerQuestion({ context: chaseCtx, question: 'Score?' });
+    assert.ok(chaseAns.includes('44/2'));
+    assert.ok(!chaseAns.includes('164/12'));
+    assert.ok(chaseAns.includes('Target is 121 (77 runs needed)'));
+    assert.ok((await mock.answerQuestion({ context: chaseCtx, question: 'How many wickets?' })).includes('2 wickets'));
+    assert.ok((await mock.answerQuestion({ context: chaseCtx, question: 'How many extras?' })).includes('3 extra runs'));
+    assert.ok((await mock.answerQuestion({ context: chaseCtx, question: 'Run rate?' })).includes('9.78'));
+
+    // Successful chase
+    const wonCtx = createSampleContext({
+      match: { id: 'demo', title: 'Krikbuzz Demo Match', status: 'completed' },
+      match_state: {
+        phase: 'COMPLETED',
+        active_innings: 2,
+        is_innings_break: false,
+        target: 121,
+        runs_needed: 0,
+        is_match_complete: true,
+        completion_reason: 'target_reached',
+      },
+      innings: {
+        1: chaseCtx.innings[1],
+        2: { innings: 2, runs: 118, extras: 4, total_runs: 122, wickets: 4, legal_balls: 80, total_deliveries: 82, overs: '13.2', run_rate: 9.15 },
+      },
+    });
+    const wonAns = await mock.answerQuestion({ context: wonCtx, question: 'Score?' });
+    assert.ok(wonAns.includes('122/4'));
+    assert.ok(wonAns.includes('Target 121 reached'));
+
+    // All out chasing
+    const lostCtx = createSampleContext({
+      match: { id: 'demo', title: 'Krikbuzz Demo Match', status: 'completed' },
+      match_state: {
+        phase: 'COMPLETED',
+        active_innings: 2,
+        is_innings_break: false,
+        target: 121,
+        runs_needed: null,
+        is_match_complete: true,
+        completion_reason: 'all_out',
+      },
+      innings: {
+        1: chaseCtx.innings[1],
+        2: { innings: 2, runs: 90, extras: 5, total_runs: 95, wickets: 10, legal_balls: 72, total_deliveries: 74, overs: '12.0', run_rate: 7.92 },
+      },
+    });
+    const lostAns = await mock.answerQuestion({ context: lostCtx, question: 'Score?' });
+    assert.ok(lostAns.includes('95/10'));
+    assert.ok(lostAns.includes('All out chasing target 121'));
+  });
 });
 
 describe('createAssistantProvider', () => {
@@ -402,6 +504,34 @@ describe('summarizeInnings provider support', () => {
       innings: { innings: 2, total_deliveries: 0, total_runs: 0, wickets: 0, overs: '0.0', run_rate: 0 },
     });
     assert.ok((await mock.summarizeInnings({ context: emptyCtx })).includes('has not started yet'));
+
+    // Innings 2 summary includes chase target / runs needed / completion outcome.
+    const chaseSummary = await mock.summarizeInnings({
+      context: createInningsSummarySampleContext({
+        innings_status: 'in_progress',
+        innings: { innings: 2, runs: 41, extras: 3, total_runs: 44, wickets: 2, legal_balls: 27, total_deliveries: 28, overs: '4.3', run_rate: 9.78 },
+        chase: { first_innings_total: 120, target: 121, runs_needed: 77, is_innings_break: false, is_match_complete: false, completion_reason: null },
+      }),
+    });
+    assert.ok(chaseSummary.includes('Chasing a target of 121, with 77 runs needed.'));
+
+    const wonSummary = await mock.summarizeInnings({
+      context: createInningsSummarySampleContext({
+        innings_status: 'completed',
+        innings: { innings: 2, runs: 118, extras: 4, total_runs: 122, wickets: 4, legal_balls: 80, total_deliveries: 82, overs: '13.2', run_rate: 9.15 },
+        chase: { first_innings_total: 120, target: 121, runs_needed: 0, is_innings_break: false, is_match_complete: true, completion_reason: 'target_reached' },
+      }),
+    });
+    assert.ok(wonSummary.includes('Target 121 was reached'));
+
+    const lostSummary = await mock.summarizeInnings({
+      context: createInningsSummarySampleContext({
+        innings_status: 'completed',
+        innings: { innings: 2, runs: 90, extras: 5, total_runs: 95, wickets: 10, legal_balls: 72, total_deliveries: 74, overs: '12.0', run_rate: 7.92 },
+        chase: { first_innings_total: 120, target: 121, runs_needed: null, is_innings_break: false, is_match_complete: true, completion_reason: 'all_out' },
+      }),
+    });
+    assert.ok(lostSummary.includes('bowled out chasing a target of 121'));
   });
 
   it('gemini provider uses maxOutputTokens 450, minimal thinking, x-goog-api-key header, and handles failures safely', async () => {

@@ -68,7 +68,7 @@ describe('createSummaryCache', () => {
 
 describe('createInningsSummaryService', () => {
   it('generates summaries separately for innings 1 and innings 2', async () => {
-    const balls = [...makeBalls(1, [4, 1], 1), ...makeBalls(2, [6], 3)];
+    const balls = [...makeBalls(1, [6, 4], 1), ...makeBalls(2, [6], 3)];
     const calls = [];
     const service = createInningsSummaryService({
       matchService: {
@@ -92,7 +92,7 @@ describe('createInningsSummaryService', () => {
     const s1 = await service.getInningsSummary({ matchId: 'demo', innings: 1 });
     const s2 = await service.getInningsSummary({ matchId: 'demo', innings: 2 });
 
-    assert.equal(s1, 'Innings 1: 5 runs (completed).');
+    assert.equal(s1, 'Innings 1: 10 runs (completed).');
     assert.equal(s2, 'Innings 2: 6 runs (in_progress).');
     assert.deepEqual(calls, [1, 2]);
   });
@@ -128,30 +128,36 @@ describe('createInningsSummaryService', () => {
     const first = await service.getInningsSummary({ matchId: 'demo', innings: 1 });
     assert.equal(first, 'Call 1: 6 (in_progress)');
 
-    // Within TTL -> cache hit.
-    now += 15_000;
-    balls = makeBalls(1, [4, 2, 6]);
+    // Within TTL and unchanged lastSeq -> cache hit.
+    now += 10_000;
     const hit = await service.getInningsSummary({ matchId: 'demo', innings: 1 });
     assert.equal(hit, first);
     assert.equal(providerCalls, 1);
 
-    // After TTL -> refreshes.
-    now += 20_000;
-    const refreshed = await service.getInningsSummary({ matchId: 'demo', innings: 1 });
-    assert.equal(refreshed, 'Call 2: 12 (in_progress)');
+    // New delivery within TTL -> immediately invalidates cached in-progress summary.
+    now += 5_000;
+    balls = makeBalls(1, [4, 2, 6]);
+    const invalidatedBySeq = await service.getInningsSummary({ matchId: 'demo', innings: 1 });
+    assert.equal(invalidatedBySeq, 'Call 2: 12 (in_progress)');
     assert.equal(providerCalls, 2);
+
+    // After TTL with unchanged lastSeq -> refreshes.
+    now += 35_000;
+    const refreshed = await service.getInningsSummary({ matchId: 'demo', innings: 1 });
+    assert.equal(refreshed, 'Call 3: 12 (in_progress)');
+    assert.equal(providerCalls, 3);
 
     // Transitioning to completed invalidates old in-progress cache entry immediately.
     status = 'completed';
     const completed = await service.getInningsSummary({ matchId: 'demo', innings: 1 });
-    assert.equal(completed, 'Call 3: 12 (completed)');
-    assert.equal(providerCalls, 3);
+    assert.equal(completed, 'Call 4: 12 (completed)');
+    assert.equal(providerCalls, 4);
 
     // Completed summary remains cached far beyond TTL.
     now += 10 * 60_000;
     const completedHit = await service.getInningsSummary({ matchId: 'demo', innings: 1 });
     assert.equal(completedHit, completed);
-    assert.equal(providerCalls, 3);
+    assert.equal(providerCalls, 4);
   });
 
   it('deduplicates concurrent requests for the same cache key into a single provider call', async () => {

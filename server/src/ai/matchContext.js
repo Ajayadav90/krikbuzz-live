@@ -1,4 +1,8 @@
-import { ALL_EVENT_TYPES, computeScore } from '../domain/cricketRules.js';
+import {
+  ALL_EVENT_TYPES,
+  computeScore,
+  deriveMatchInningsState,
+} from '../domain/cricketRules.js';
 
 export const RECENT_BALLS_LIMIT = 24;
 export const RECENT_OVERS_LIMIT = 50;
@@ -124,13 +128,20 @@ function deriveWicketClusters(overTotals) {
   return clusters;
 }
 
-function deriveInningsStatus({ matchStatus, inningsNumber, inningsSummary, otherInningsSummary }) {
+function deriveInningsStatus({
+  matchStatus,
+  inningsNumber,
+  inningsSummary,
+  otherInningsSummary,
+  isMatchComplete = false,
+}) {
   if (inningsSummary.total_deliveries === 0) {
     return 'not_started';
   }
   if (
     inningsSummary.wickets >= 10 ||
     matchStatus === 'completed' ||
+    isMatchComplete ||
     (inningsNumber === 1 && (otherInningsSummary?.total_deliveries ?? 0) > 0)
   ) {
     return 'completed';
@@ -139,6 +150,33 @@ function deriveInningsStatus({ matchStatus, inningsNumber, inningsSummary, other
     return 'abandoned';
   }
   return 'in_progress';
+}
+
+function buildMatchStateMeta(inningsState, matchStatus) {
+  const isMatchComplete = Boolean(
+    inningsState.isMatchComplete || matchStatus === 'completed'
+  );
+  let runsNeeded = null;
+  if (inningsState.target !== null) {
+    if (inningsState.phase === 'INNINGS_BREAK') {
+      runsNeeded = inningsState.target;
+    } else if (inningsState.phase === 'INNINGS_2') {
+      runsNeeded = Math.max(0, inningsState.target - inningsState.inn2.runs);
+    } else if (inningsState.completionReason === 'target_reached') {
+      runsNeeded = 0;
+    }
+  }
+
+  return {
+    phase: isMatchComplete ? 'COMPLETED' : inningsState.phase,
+    active_innings: inningsState.activeInnings,
+    is_innings_break: isMatchComplete ? false : inningsState.isInningsBreak,
+    target: inningsState.target,
+    runs_needed: runsNeeded,
+    is_match_complete: isMatchComplete,
+    // Never invent a completion reason if persisted state does not establish one.
+    completion_reason: inningsState.completionReason,
+  };
 }
 
 function countEvents(balls) {
@@ -187,6 +225,8 @@ export function buildMatchContext(
 
   const orderedBalls = sortBallsBySeq(rawBalls);
   const score = matchState.score ?? computeScore(orderedBalls);
+  const inningsState = deriveMatchInningsState(orderedBalls);
+  const matchStateMeta = buildMatchStateMeta(inningsState, match.status);
   const eventCounts = countEvents(orderedBalls);
 
   const allOverTotals = [...(score.over_totals ?? [])]
@@ -225,6 +265,7 @@ export function buildMatchContext(
       1: projectCompactInnings(score.innings[1]),
       2: projectCompactInnings(score.innings[2]),
     },
+    match_state: matchStateMeta,
     over_totals: boundedOverTotals,
     event_counts: eventCounts,
     notable_overs: deriveNotableOvers(allOverTotals),
@@ -268,6 +309,8 @@ export function buildInningsSummaryContext(
 
   const orderedBalls = sortBallsBySeq(rawBalls);
   const score = matchState.score ?? computeScore(orderedBalls);
+  const inningsState = deriveMatchInningsState(orderedBalls);
+  const matchStateMeta = buildMatchStateMeta(inningsState, match.status);
   const inningsBalls = orderedBalls.filter((ball) => ball.innings === inningsNumber);
   const inningsSummary = score.innings[inningsNumber];
   const otherInningsSummary = score.innings[inningsNumber === 1 ? 2 : 1];
@@ -291,7 +334,23 @@ export function buildInningsSummaryContext(
     inningsNumber,
     inningsSummary,
     otherInningsSummary,
+    isMatchComplete: inningsState.isMatchComplete,
   });
+
+  const chaseMeta =
+    inningsNumber === 2
+      ? {
+          first_innings_total:
+            inningsState.inn1.deliveries > 0 || inningsState.target !== null
+              ? inningsState.inn1.runs
+              : null,
+          target: matchStateMeta.target,
+          runs_needed: matchStateMeta.runs_needed,
+          is_innings_break: matchStateMeta.is_innings_break,
+          is_match_complete: matchStateMeta.is_match_complete,
+          completion_reason: matchStateMeta.completion_reason,
+        }
+      : null;
 
   return {
     match: {
@@ -301,6 +360,7 @@ export function buildInningsSummaryContext(
     },
     innings_status: inningsStatus,
     innings: projectCompactInnings(inningsSummary),
+    chase: chaseMeta,
     event_counts: countEvents(inningsBalls),
     notable_overs: {
       ...notableOvers,

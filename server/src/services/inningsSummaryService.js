@@ -149,8 +149,13 @@ export function createInningsSummaryService({
     const now = nowFn();
     const cached = summaryCache.get(cacheKey, now);
 
-    // Return cached summary if status still matches (so in_progress -> completed refreshes immediately).
-    if (cached && cached.inningsStatus === context.innings_status) {
+    // Return cached summary only when status still matches AND (terminal OR no new balls arrived).
+    const isTerminal = isTerminalInningsStatus(context.innings_status);
+    if (
+      cached &&
+      cached.inningsStatus === context.innings_status &&
+      (isTerminal || cached.lastSeq === context.last_seq)
+    ) {
       return cached.summary;
     }
 

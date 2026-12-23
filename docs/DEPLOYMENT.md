@@ -1,0 +1,133 @@
+# Krikbuzz Live — Deployment Guide
+
+> **Status note:** This guide prepares Krikbuzz Live for production deployment. No cloud deployment has been executed or verified against a remote hosting environment as part of Phase 9.4.
+
+## 1. Runtime Requirements
+
+- **Node.js:** `>= 20` (`server/package.json` `engines.node`; verified locally on Node `v24.11.0`)
+- **npm:** Bundled with Node.js (verified locally on npm `11.6.1`)
+- **PostgreSQL:** Modern supported PostgreSQL release (verified locally on PostgreSQL `17.11`)
+- **Process model:** Single backend Node.js process (see [Section 8](#8-single-instance-limitations))
+
+No additional runtime dependencies or build tools are required for the backend.
+
+## 2. Environment Variables
+
+Use `server/.env.example` and `client/.env.example` as templates. Never commit real `.env` files (already excluded by `.gitignore`).
+
+### Backend (`server/`)
+
+| Variable | Required in prod | Default | Notes |
+|---|---|---|---|
+| `NODE_ENV` | Yes (`production`) | `development` | Enables strict production validation and redacts unhandled error details |
+| `PORT` | No | `5000` | Integer `1`–`65535` |
+| `HOST` | No | *(Node default)* | Optional bind IP/hostname (e.g., `0.0.0.0` in containers, `127.0.0.1` behind a local proxy) |
+| `DATABASE_URL` | **Yes** | *(none)* | Valid `postgres://` or `postgresql://` connection string (do not commit) |
+| `CORS_ORIGIN` | **Yes** | `http://localhost:5173` | Comma-separated exact `http(s)` origins with **no paths or trailing slashes**; `*` is rejected in production. Shared by Express CORS and WebSocket `Origin` checks |
+| `JWT_SECRET` | **Yes** | *(none)* | Minimum 32 random characters; placeholder from `.env.example` is rejected in production |
+| `JWT_EXPIRES_IN` | No | `7d` | Positive integer seconds or duration string (`7d`, `24h`, `30m`, `60s`, `1500ms`, `1w`, `1y`) |
+| `TRUST_PROXY` | No | `false` | `false` (directly exposed) or non-negative integer hop count (`0`, `1`, `2`, ...) |
+| `TRUSTED_PROXY_IPS` | When `TRUST_PROXY > 0` | *(empty)* | Comma-separated exact IPv4/IPv6 addresses or CIDR ranges of authorized reverse proxies. Empty trusts **zero** proxies |
+| `WS_MAX_CONNECTIONS` | No | `500` | Global concurrent WebSocket connection cap (`1`–`50000`) |
+| `WS_MAX_CONNECTIONS_PER_IP` | No | `10` | Per-IP concurrent WebSocket connection cap (`1`–`10000`) |
+| `AI_PROVIDER` | No | `gemini` | `gemini` or `mock` (never silently falls back from `gemini` to `mock`) |
+| `ALLOW_MOCK_AI_IN_PRODUCTION` | No | `false` | Must be explicitly set to `true` to allow `AI_PROVIDER=mock` when `NODE_ENV=production` |
+| `GEMINI_API_KEY` | Recommended for `gemini` | *(none)* | If missing in `gemini` mode, startup logs a warning and `/ask`, `/summary`, and chat moderation fail closed with HTTP `503` |
+| `GEMINI_MODEL` | No | `gemini-3.5-flash-lite` | Non-empty Gemini model identifier matching `[A-Za-z0-9._-]+` |
+
+### Frontend (`client/`)
+
+Vite reads `VITE_*` variables at **build time** (never put server secrets in `VITE_*` variables — they are bundled into client JavaScript).
+
+| Variable | Notes |
+|---|---|
+| `VITE_API_BASE_URL` | Backend API origin with no trailing slash (e.g., `https://api.example.com`). Leave empty when a reverse proxy serves `/api` from the same origin as the SPA |
+| `VITE_WS_URL` | Backend WebSocket origin with no trailing slash (e.g., `wss://api.example.com`). Leave empty when a reverse proxy upgrades `/ws` on the same origin |
+
+## 3. PostgreSQL Setup & Migrations
+
+1. Provision a PostgreSQL database (and enable TLS in `DATABASE_URL` when connecting over a network, e.g., `?sslmode=require` as supported by your host).
+2. Configure `DATABASE_URL` in the server environment (or `server/.env` on the host; never committed).
+3. Apply versioned migrations:
+
+   ```bash
+   npm --prefix server run migrate
+   ```
+
+   Migrations execute transactionally in lexicographic order and are recorded in `schema_migrations`, so re-running the command is idempotent. Migration `001_initial_schema.sql` seeds the `demo` match idempotently.
+
+4. Use a separate `TEST_DATABASE_URL` for database-backed tests; never run tests against production data.
+
+## 4. Build & Startup
+
+### Backend
+
+```bash
+npm --prefix server ci --omit=dev
+npm --prefix server run migrate
+npm --prefix server start
+```
+
+Startup behavior:
+- Environment variables are validated immediately before creating the DB pool or binding the port; invalid configuration exits non-zero without printing secret values.
+- Safe non-fatal warnings are logged at startup when `GEMINI_API_KEY` is missing, `AI_PROVIDER=mock` is active, `TRUST_PROXY`/`TRUSTED_PROXY_IPS` are mismatched, `WS_MAX_CONNECTIONS_PER_IP > WS_MAX_CONNECTIONS`, or production `CORS_ORIGIN` includes `http://`.
+- If the `demo` match is already `completed` or `abandoned`, startup skips the ball simulator and still serves historical API/WebSocket data.
+- `SIGINT` and `SIGTERM` trigger idempotent graceful shutdown (simulator -> WebSocket hub with code `1001` -> HTTP server -> PostgreSQL pool). Unhandled rejections/exceptions trigger fatal shutdown with a bounded failsafe timeout and exit code `1`.
+
+### Frontend
+
+```bash
+npm --prefix client ci
+npm --prefix client run build
+```
+
+Deploy the generated static `client/dist/` directory behind your HTTPS static host or reverse proxy with SPA fallback to `index.html`.
+
+## 5. Reverse Proxy Requirements (HTTP & WebSocket)
+
+Terminate TLS at your reverse proxy and forward to the backend (`http://<HOST>:<PORT>`):
+
+- **HTTP routes:** Forward `/api/*` and `/health` (and set `X-Forwarded-For` / `X-Forwarded-Proto`).
+- **WebSocket route:** Forward `/ws` with HTTP/1.1 upgrade headers:
+  - `Upgrade: websocket`
+  - `Connection: upgrade` (or connection-upgrade map)
+  - `Host` preserved
+  - `Origin` preserved (checked against `CORS_ORIGIN`)
+  - Proxy read/send timeouts long enough for persistent connections (the server sends WebSocket `ping` heartbeats every 30 seconds).
+- **Request body limits:** Backend enforces a `100kb` JSON body limit (`413 PAYLOAD_TOO_LARGE`).
+
+### Proxy Trust Configuration
+
+Express HTTP rate limiting (`req.ip`) and WebSocket per-IP connection limits share the exact same allowlist matcher:
+
+- **Directly exposed (no proxy):** `TRUST_PROXY=false` and `TRUSTED_PROXY_IPS=` (empty). All `X-Forwarded-For` headers are ignored.
+- **Behind 1 authorized proxy (e.g., local Nginx):** `TRUST_PROXY=1` and `TRUSTED_PROXY_IPS=127.0.0.1,::1` (replace with your actual proxy IP or CIDR subnet).
+- **Behind multiple hops (e.g., CDN -> LB -> app):** Set `TRUST_PROXY` to the exact hop count and list only authorized proxy peer IPs/CIDRs in `TRUSTED_PROXY_IPS`.
+- Private/loopback addresses are **not** implicitly trusted; `TRUST_PROXY > 0` with an empty `TRUSTED_PROXY_IPS` safely trusts zero peers and logs a startup warning.
+
+## 6. Health & Readiness Endpoints
+
+| Endpoint | Purpose | Healthy response | Unhealthy response |
+|---|---|---|---|
+| `GET /api/health` | **Liveness** (exact contract; does not query PostgreSQL) | `200 {"status":"ok"}` | *(Process unreachable)* |
+| `GET /health` | **Readiness** (runs `SELECT 1` on PostgreSQL pool) | `200 {"status":"ok","service":"krikbuzz-live-api","timestamp":"...","database":{"status":"connected"}}` | `503 {"status":"degraded",...,"database":{"status":"error"|"not_configured"}}` |
+
+Point container/orchestrator liveness probes at `/api/health` and load-balancer readiness checks at `/health`.
+
+## 7. Secret Handling
+
+- `.gitignore` excludes `.env`, `.env.*` (while allowing `.env.example`), `node_modules/`, `dist/`, `build/`, and `coverage/`.
+- Inject secrets (`DATABASE_URL`, `JWT_SECRET`, `GEMINI_API_KEY`) via your platform's secret manager or runtime environment variables — never commit them or place them in `client/.env*`.
+- Generate `JWT_SECRET` with a cryptographically secure RNG (e.g., `node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"`).
+- Error messages and startup diagnostics never print secret values, API keys, or connection strings.
+
+## 8. Single-Instance Limitations
+
+The current backend keeps the following state in process memory and is designed for a **single backend instance**:
+
+- Auth, chat, AI ask, and summary **rate limiters** (bounded in-memory sliding windows).
+- WebSocket **connection counters, per-IP caps, and match rooms**.
+- Innings summary **cache** and in-flight request deduplication.
+- The demo **ball simulator** timer loop.
+
+Before scaling horizontally beyond one instance, replace these with shared infrastructure (e.g., Redis pub/sub and rate limiting, plus external/leader-elected simulation).

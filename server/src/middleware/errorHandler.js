@@ -66,7 +66,12 @@ export function createErrorHandler({ nodeEnv = 'development' } = {}) {
     }
 
     if (nodeEnv !== 'test') {
-      console.error('[error]', err);
+      if (nodeEnv === 'production') {
+        const tag = err?.code || err?.name || 'INTERNAL_ERROR';
+        console.error(`[error] unhandled code=${tag}`);
+      } else {
+        console.error('[error]', err);
+      }
     }
 
     return res.status(500).json({

@@ -1,20 +1,15 @@
 # Krikbuzz Live
 
-Full-stack real-time application built for a solo full-stack developer competition.
+Mobile-first real-time cricket application built with React, Node.js/Express, PostgreSQL, native WebSockets, and Gemini AI integration.
 
 ## Tech Stack
 
-- **Frontend:** React + Vite + Tailwind CSS (`client/`)
-- **Backend:** Node.js + Express (`server/`)
-- **Database:** PostgreSQL via `pg`
-- **Realtime:** Native WebSockets via `ws` (planned — Phase 5)
-- **Auth:** JWT + `bcrypt` (planned — Phase 3)
-- **AI:** Provider-abstracted Gemini API integration (planned — Phase 6)
-
-## Project Status
-
-- **Phase 1 — Repository Scaffold & Environment Safety:** Complete (pending final verification after problem statement lock).
-- **Next:** Lock Phase 0 requirements from the complete problem statement, then proceed to Phase 2 (PostgreSQL schema, migrations, and seed).
+- **Frontend:** React 19 + Vite 6 + Tailwind CSS 4 (`client/`)
+- **Backend:** Node.js (`>=20`) + Express 5 (`server/`)
+- **Database:** PostgreSQL via `pg` (versioned SQL migrations under `server/src/db/migrations/`)
+- **Realtime:** Native WebSockets via `ws` (`/ws?matchId=<id>&since=<seq>`)
+- **Auth:** JWT (`HS256`) + `bcryptjs`
+- **AI:** Provider-abstracted Gemini API integration (`AI_PROVIDER=gemini` or explicit `mock`)
 
 ## Local Setup
 
@@ -25,23 +20,30 @@ Full-stack real-time application built for a solo full-stack developer competiti
    ```
 2. Install dependencies:
    ```bash
-   cd server && npm install
-   cd ../client && npm install
+   npm --prefix server install
+   npm --prefix client install
    ```
-3. Run tests:
+3. Apply database migrations:
    ```bash
-   cd server && npm test
+   npm --prefix server run migrate
    ```
-4. Build frontend:
+4. Run automated checks and build frontend:
    ```bash
-   cd client && npm run build
+   npm --prefix server test
+   node --test client/tests/matchState.test.js
+   npm --prefix client run build
    ```
 5. Start locally (in separate terminals):
    ```bash
-   cd server && npm run dev
-   cd client && npm run dev
+   npm --prefix server run dev
+   npm --prefix client run dev
    ```
 
 ## Operational Endpoints
 
-- `GET /health` — Reports server status and PostgreSQL connectivity (`200` healthy, `503` degraded).
+- `GET /api/health` — Liveness probe (`200 {"status":"ok"}`).
+- `GET /health` — Readiness probe with PostgreSQL connectivity (`200` healthy, `503` degraded).
+
+## Deployment
+
+See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for production environment variables, reverse-proxy/WebSocket setup, proxy trust configuration, secret handling, and single-instance limitations.

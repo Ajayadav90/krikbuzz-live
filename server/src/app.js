@@ -51,10 +51,12 @@ export function createApp({
 
   app.use(express.json({ limit: '100kb' }));
 
+  // Liveness endpoint (exact contract: 200 {"status":"ok"}; does not query PostgreSQL).
   app.get('/api/health', (_req, res) => {
     res.status(200).json({ status: 'ok' });
   });
 
+  // Readiness endpoint (checks PostgreSQL connectivity; 200 connected, 503 degraded).
   app.get('/health', async (_req, res) => {
     const database = await dbHealthCheck();
     const isHealthy = database.status === 'connected';

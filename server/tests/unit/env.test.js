@@ -1,6 +1,14 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseEnv } from '../../src/config/env.js';
+import { getStartupDiagnostics, parseEnv } from '../../src/config/env.js';
+
+const VALID_PROD_BASE = {
+  NODE_ENV: 'production',
+  PORT: '8080',
+  DATABASE_URL: 'postgresql://user:supersecret@db.internal:5432/krikbuzz_live',
+  JWT_SECRET: 's3cr3t_random_prod_jwt_key_value_over_32_chars',
+  CORS_ORIGIN: 'https://krikbuzz.example.com',
+};
 
 describe('parseEnv', () => {
   it('applies safe development defaults when optional values are omitted', () => {
@@ -118,5 +126,146 @@ describe('parseEnv', () => {
         `Expected TRUSTED_PROXY_IPS=${bad} to fail`
       );
     }
+  });
+
+  it('validates DATABASE_URL scheme without leaking credentials in errors', () => {
+    const valid = parseEnv({
+      DATABASE_URL: 'postgres://user:my-secret-pw@localhost:5432/krikbuzz_live',
+    });
+    assert.equal(valid.databaseUrl, 'postgres://user:my-secret-pw@localhost:5432/krikbuzz_live');
+
+    for (const bad of [
+      'mysql://user:my-secret-pw@localhost:3306/db',
+      'http://user:my-secret-pw@localhost:5432/db',
+      'not-a-url-my-secret-pw',
+      'postgresql:///only-path',
+    ]) {
+      assert.throws(
+        () => parseEnv({ DATABASE_URL: bad }),
+        (err) => {
+          assert.match(err.message, /DATABASE_URL/);
+          assert.doesNotMatch(err.message, /my-secret-pw/);
+          assert.doesNotMatch(err.message, /user:/);
+          return true;
+        },
+        `Expected DATABASE_URL to fail safely for invalid format`
+      );
+    }
+  });
+
+  it('validates CORS_ORIGIN format (rejects paths, trailing slashes, credentials, and non-http schemes)', () => {
+    assert.deepEqual(parseEnv({ CORS_ORIGIN: '*' }).corsOrigins, ['*']);
+
+    for (const bad of [
+      'https://app.example.com/',
+      'https://app.example.com/path',
+      'https://app.example.com?foo=bar',
+      'https://user:pass@app.example.com',
+      'ftp://app.example.com',
+      'not-an-origin',
+    ]) {
+      assert.throws(
+        () => parseEnv({ CORS_ORIGIN: bad }),
+        /CORS_ORIGIN/,
+        `Expected CORS_ORIGIN=${bad} to fail`
+      );
+    }
+  });
+
+  it('validates optional HOST, JWT_EXPIRES_IN, and GEMINI_MODEL', () => {
+    assert.equal(parseEnv({}).host, undefined);
+    assert.equal(parseEnv({ HOST: '' }).host, undefined);
+    assert.equal(parseEnv({ HOST: ' 0.0.0.0 ' }).host, '0.0.0.0');
+    assert.equal(parseEnv({ HOST: '::1' }).host, '::1');
+    assert.throws(() => parseEnv({ HOST: 'http://0.0.0.0' }), /HOST/);
+    assert.throws(() => parseEnv({ HOST: '0.0.0.0/path' }), /HOST/);
+
+    for (const good of ['3600', '60s', '30m', '24h', '7d', '1w', '1y', '500ms']) {
+      assert.equal(parseEnv({ JWT_EXPIRES_IN: good }).jwtExpiresIn, good);
+    }
+    for (const bad of ['', '0', '-5m', '0d', 'forever', '7 d']) {
+      assert.throws(() => parseEnv({ JWT_EXPIRES_IN: bad }), /JWT_EXPIRES_IN/);
+    }
+
+    assert.equal(parseEnv({ GEMINI_MODEL: 'gemini-2.5-flash' }).geminiModel, 'gemini-2.5-flash');
+    for (const bad of ['', 'model with spaces', 'models/foo', '../secret']) {
+      assert.throws(() => parseEnv({ GEMINI_MODEL: bad }), /GEMINI_MODEL/);
+    }
+  });
+
+  it('rejects placeholder JWT_SECRET and unapproved AI_PROVIDER=mock in production', () => {
+    assert.throws(
+      () =>
+        parseEnv({
+          ...VALID_PROD_BASE,
+          JWT_SECRET: 'replace_with_a_long_random_secret',
+        }),
+      /JWT_SECRET/
+    );
+
+    assert.throws(
+      () =>
+        parseEnv({
+          ...VALID_PROD_BASE,
+          AI_PROVIDER: 'mock',
+        }),
+      /ALLOW_MOCK_AI_IN_PRODUCTION/
+    );
+
+    assert.throws(
+      () =>
+        parseEnv({
+          ...VALID_PROD_BASE,
+          ALLOW_MOCK_AI_IN_PRODUCTION: 'yes',
+        }),
+      /ALLOW_MOCK_AI_IN_PRODUCTION/
+    );
+
+    const allowedMock = parseEnv({
+      ...VALID_PROD_BASE,
+      AI_PROVIDER: 'mock',
+      ALLOW_MOCK_AI_IN_PRODUCTION: 'true',
+    });
+    assert.equal(allowedMock.aiProvider, 'mock');
+    assert.equal(allowedMock.allowMockAiInProduction, true);
+  });
+
+  it('emits safe startup diagnostics without leaking secret values', () => {
+    const missingKeyEnv = parseEnv({
+      ...VALID_PROD_BASE,
+      TRUST_PROXY: '1',
+      CORS_ORIGIN: 'http://krikbuzz.example.com',
+      WS_MAX_CONNECTIONS: '5',
+      WS_MAX_CONNECTIONS_PER_IP: '10',
+    });
+    const diagnostics = getStartupDiagnostics(missingKeyEnv);
+    const codes = diagnostics.map((d) => d.code);
+    assert.ok(codes.includes('GEMINI_API_KEY_MISSING'));
+    assert.ok(codes.includes('TRUSTED_PROXY_IPS_EMPTY'));
+    assert.ok(codes.includes('WS_LIMIT_PER_IP_EXCEEDS_TOTAL'));
+    assert.ok(codes.includes('CORS_ORIGIN_INSECURE_HTTP'));
+
+    const placeholderKeyEnv = parseEnv({
+      ...VALID_PROD_BASE,
+      GEMINI_API_KEY: 'replace_with_your_gemini_api_key',
+    });
+    const placeholderCodes = getStartupDiagnostics(placeholderKeyEnv).map((d) => d.code);
+    assert.ok(placeholderCodes.includes('GEMINI_API_KEY_PLACEHOLDER'));
+
+    const mockProdEnv = parseEnv({
+      ...VALID_PROD_BASE,
+      AI_PROVIDER: 'mock',
+      ALLOW_MOCK_AI_IN_PRODUCTION: 'true',
+      TRUST_PROXY: 'false',
+      TRUSTED_PROXY_IPS: '127.0.0.1',
+    });
+    const mockDiagnostics = getStartupDiagnostics(mockProdEnv);
+    const mockCodes = mockDiagnostics.map((d) => d.code);
+    assert.ok(mockCodes.includes('AI_PROVIDER_MOCK'));
+    assert.ok(mockCodes.includes('TRUST_PROXY_DISABLED_WITH_ALLOWLIST'));
+
+    const serialized = JSON.stringify([...diagnostics, ...mockDiagnostics]);
+    assert.doesNotMatch(serialized, /supersecret/);
+    assert.doesNotMatch(serialized, /s3cr3t_random_prod_jwt_key/);
   });
 });

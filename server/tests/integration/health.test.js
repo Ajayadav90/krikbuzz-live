@@ -47,6 +47,31 @@ describe('HTTP foundation & /health', () => {
     assert.equal(res.body.database.status, 'error');
   });
 
+  it('returns 503 degraded when database is not configured and exposes no secrets', async () => {
+    const app = createApp({
+      env: testEnv,
+      dbHealthCheck: async () => ({ status: 'not_configured' }),
+    });
+
+    const res = await request(app).get('/health');
+    assert.equal(res.status, 503);
+    assert.equal(res.body.status, 'degraded');
+    assert.deepEqual(res.body.database, { status: 'not_configured' });
+    assert.equal(res.body.database.url, undefined);
+    assert.equal(res.body.database.connectionString, undefined);
+  });
+
+  it('keeps HTTP liveness /api/health at 200 even when database is not configured', async () => {
+    const app = createApp({
+      env: testEnv,
+      dbHealthCheck: async () => ({ status: 'not_configured' }),
+    });
+
+    const res = await request(app).get('/api/health');
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body, { status: 'ok' });
+  });
+
   it('returns standardized 404 JSON for unknown routes', async () => {
     const app = createApp({
       env: testEnv,

@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import http from 'node:http';
-import { parseEnv } from './config/env.js';
+import { getStartupDiagnostics, parseEnv } from './config/env.js';
 import { initPool, checkDatabaseConnection, closePool } from './db/pool.js';
 import { createAuthService } from './services/authService.js';
 import { createPredictionService } from './services/predictionService.js';
@@ -21,6 +21,13 @@ import {
 } from './liveEngine.js';
 
 const env = parseEnv(process.env);
+for (const diagnostic of getStartupDiagnostics(env)) {
+  if (diagnostic.level === 'warn') {
+    console.warn(`[startup][warn] (${diagnostic.code}) ${diagnostic.message}`);
+  } else {
+    console.log(`[startup] (${diagnostic.code}) ${diagnostic.message}`);
+  }
+}
 
 let authService;
 let predictionService;
@@ -99,8 +106,6 @@ if (env.databaseUrl) {
     broadcastEvent: (matchId, message) => wsHub.broadcastMatchEvent(matchId, message),
     logger: console,
   });
-} else {
-  console.warn('[startup] DATABASE_URL is not set; /health will report database as not_configured.');
 }
 
 const app = createApp({
@@ -174,12 +179,21 @@ async function startServer() {
       resolve();
     };
 
-    server.once('error', onError);
-    server.listen(env.port, () => {
+    const onListening = () => {
       server.removeListener('error', onError);
-      console.log(`[startup] Krikbuzz Live API listening on http://localhost:${env.port} (${env.nodeEnv})`);
+      const displayHost = env.host || 'localhost';
+      console.log(
+        `[startup] Krikbuzz Live API listening on http://${displayHost}:${env.port} (${env.nodeEnv})`
+      );
       resolve();
-    });
+    };
+
+    server.once('error', onError);
+    if (env.host) {
+      server.listen(env.port, env.host, onListening);
+    } else {
+      server.listen(env.port, onListening);
+    }
   });
 }
 

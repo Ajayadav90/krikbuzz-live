@@ -185,7 +185,7 @@ export async function apiRequest(
 
     if (apiError.status === 401 && typeof unauthorizedHandler === 'function') {
       try {
-        unauthorizedHandler(apiError);
+        unauthorizedHandler(apiError, { token: resolvedToken });
       } catch {
         // Never mask the original ApiError(401) if the cleanup callback fails.
       }

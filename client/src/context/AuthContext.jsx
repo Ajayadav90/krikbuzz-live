@@ -43,10 +43,13 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     configureApiAuth({
       getToken: () => tokenRef.current,
-      onUnauthorized: () => {
-        if (tokenRef.current) {
-          clearSessionState('Your session expired. Please sign in again.');
+      onUnauthorized: (_error, context = {}) => {
+        const failedToken =
+          typeof context?.token === 'string' ? context.token.trim() : '';
+        if (!tokenRef.current || !failedToken || tokenRef.current !== failedToken) {
+          return;
         }
+        clearSessionState('Your session expired. Please sign in again.');
       },
     });
 

@@ -75,6 +75,7 @@ export function useChat({
 
   const sendingRef = useRef(false);
   const historyRequestRef = useRef(0);
+  const wasCoolingDownRef = useRef(false);
 
   const refreshHistory = useCallback(
     async ({ signal } = {}) => {
@@ -117,28 +118,39 @@ export function useChat({
   // Clear send error state when signing out.
   useEffect(() => {
     if (!isAuthenticated) {
+      wasCoolingDownRef.current = false;
       setSendError('');
       setSendErrorKind(null);
       setCooldownSeconds(0);
     }
   }, [isAuthenticated]);
 
-  // Tick down real server-provided Retry-After cooldown (never invented).
+  // Tick down real server-provided Retry-After cooldown (pure updater; no side effects).
   useEffect(() => {
     if (cooldownSeconds <= 0) {
       return undefined;
     }
     const timer = setInterval(() => {
-      setCooldownSeconds((prev) => {
-        if (prev <= 1) {
-          clearInterval(timer);
-          return 0;
-        }
-        return prev - 1;
-      });
+      setCooldownSeconds((prev) => (prev <= 1 ? 0 : prev - 1));
     }, 1000);
     return () => clearInterval(timer);
   }, [cooldownSeconds > 0]);
+
+  // Clear only the rate-limit banner once an active cooldown expires.
+  useEffect(() => {
+    if (cooldownSeconds > 0) {
+      wasCoolingDownRef.current = true;
+      return;
+    }
+    if (!wasCoolingDownRef.current) {
+      return;
+    }
+    wasCoolingDownRef.current = false;
+    if (sendErrorKind === 'rate_limit') {
+      setSendError('');
+      setSendErrorKind(null);
+    }
+  }, [cooldownSeconds, sendErrorKind]);
 
   const appendLiveMessage = useCallback((event) => {
     const msg = event?.message;

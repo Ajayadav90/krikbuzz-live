@@ -176,9 +176,33 @@ describe('parseEnv', () => {
     assert.equal(parseEnv({}).host, undefined);
     assert.equal(parseEnv({ HOST: '' }).host, undefined);
     assert.equal(parseEnv({ HOST: ' 0.0.0.0 ' }).host, '0.0.0.0');
+    assert.equal(parseEnv({ HOST: '127.0.0.1' }).host, '127.0.0.1');
     assert.equal(parseEnv({ HOST: '::1' }).host, '::1');
-    assert.throws(() => parseEnv({ HOST: 'http://0.0.0.0' }), /HOST/);
-    assert.throws(() => parseEnv({ HOST: '0.0.0.0/path' }), /HOST/);
+    assert.equal(parseEnv({ HOST: 'localhost' }).host, 'localhost');
+    assert.equal(parseEnv({ HOST: 'api.internal' }).host, 'api.internal');
+    for (const badHost of [
+      'http://0.0.0.0',
+      '0.0.0.0/path',
+      '127.0.0.1?foo=bar',
+      '127.0.0.1#frag',
+      '127.0.0.1\n',
+      '\r127.0.0.1',
+      '127.0.0.1\t',
+      '127.0\x00.0.1',
+      '127.0.0.1\x1f',
+      '127.0.0.1\x7f',
+      'bad host',
+    ]) {
+      assert.throws(
+        () => parseEnv({ HOST: badHost }),
+        (err) => {
+          assert.match(err.message, /HOST/);
+          assert.doesNotMatch(err.message, /foo=bar|frag|bad host/);
+          return true;
+        },
+        `Expected HOST=${JSON.stringify(badHost)} to fail`
+      );
+    }
 
     for (const good of ['3600', '60s', '30m', '24h', '7d', '1w', '1y', '500ms']) {
       assert.equal(parseEnv({ JWT_EXPIRES_IN: good }).jwtExpiresIn, good);

@@ -7,22 +7,35 @@ const GEMINI_MODEL_PATTERN = /^[A-Za-z0-9._-]+$/;
 const PLACEHOLDER_JWT_SECRET = 'replace_with_a_long_random_secret';
 const PLACEHOLDER_GEMINI_KEY = 'replace_with_your_gemini_api_key';
 
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
+const HOST_DISALLOWED_CHARS_PATTERN = /[\u0000-\u001f\u007f\s/?#]/;
+
 const hostSchema = z
   .string()
-  .trim()
   .optional()
   .transform((raw, ctx) => {
-    if (raw === undefined || raw === '') {
+    if (raw === undefined) {
       return undefined;
     }
-    if (/[\s/]/.test(raw) || raw.includes('://')) {
+    if (CONTROL_CHAR_PATTERN.test(raw)) {
       ctx.addIssue({
         code: 'custom',
         message: 'must be a valid bind hostname or IP address without a URL scheme',
       });
       return z.NEVER;
     }
-    return raw;
+    const trimmed = raw.trim();
+    if (trimmed === '') {
+      return undefined;
+    }
+    if (HOST_DISALLOWED_CHARS_PATTERN.test(trimmed) || trimmed.includes('://')) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'must be a valid bind hostname or IP address without a URL scheme',
+      });
+      return z.NEVER;
+    }
+    return trimmed;
   });
 
 const databaseUrlSchema = z

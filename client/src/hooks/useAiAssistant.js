@@ -55,7 +55,11 @@ export function useAiAssistant({ matchId, maxHistory = MAX_QA_HISTORY } = {}) {
   const [summaryError, setSummaryError] = useState('');
 
   const mountedRef = useRef(true);
+  const activeMatchIdRef = useRef(matchId);
+  activeMatchIdRef.current = matchId;
   const askingRef = useRef(false);
+  const askRequestRef = useRef(0);
+  const wasCoolingDownRef = useRef(false);
   const entryCounterRef = useRef(0);
   const summaryRequestRef = useRef(0);
   const summaryAbortRef = useRef(null);
@@ -68,33 +72,46 @@ export function useAiAssistant({ matchId, maxHistory = MAX_QA_HISTORY } = {}) {
     };
   }, []);
 
-  // Reset Q&A history when match changes.
+  // Reset Q&A state and invalidate any pending match requests when matchId changes.
   useEffect(() => {
+    askRequestRef.current += 1;
+    summaryRequestRef.current += 1;
+    summaryAbortRef.current?.abort();
+    askingRef.current = false;
+    wasCoolingDownRef.current = false;
+    setIsAsking(false);
     setQaHistory([]);
     setAskError('');
     setAskErrorKind(null);
     setCooldownSeconds(0);
   }, [matchId]);
 
-  // Real server-provided Retry-After countdown (never invented when absent).
+  // Real server-provided Retry-After countdown (pure updater; no nested setState).
   useEffect(() => {
     if (cooldownSeconds <= 0) {
       return undefined;
     }
     const timer = setInterval(() => {
-      setCooldownSeconds((prev) => {
-        if (prev <= 1) {
-          setAskError((current) =>
-            current.includes('too quickly') ? '' : current
-          );
-          setAskErrorKind((kind) => (kind === 'rate_limit' ? null : kind));
-          return 0;
-        }
-        return prev - 1;
-      });
+      setCooldownSeconds((prev) => (prev <= 1 ? 0 : prev - 1));
     }, 1000);
     return () => clearInterval(timer);
   }, [cooldownSeconds > 0]);
+
+  // Clear only the rate-limit banner once an active cooldown expires.
+  useEffect(() => {
+    if (cooldownSeconds > 0) {
+      wasCoolingDownRef.current = true;
+      return;
+    }
+    if (!wasCoolingDownRef.current) {
+      return;
+    }
+    wasCoolingDownRef.current = false;
+    if (askErrorKind === 'rate_limit') {
+      setAskError('');
+      setAskErrorKind(null);
+    }
+  }, [cooldownSeconds, askErrorKind]);
 
   const fetchSummary = useCallback(
     async (innings = selectedInnings) => {
@@ -105,27 +122,28 @@ export function useAiAssistant({ matchId, maxHistory = MAX_QA_HISTORY } = {}) {
       summaryAbortRef.current?.abort();
       const controller = new AbortController();
       summaryAbortRef.current = controller;
+      const requestMatchId = matchId;
       const requestId = ++summaryRequestRef.current;
+      const isCurrentSummary = () =>
+        mountedRef.current &&
+        activeMatchIdRef.current === requestMatchId &&
+        summaryRequestRef.current === requestId;
 
       setSummaryLoading(true);
       setSummaryError('');
 
       try {
-        const data = await getInningsSummaryRequest(matchId, {
+        const data = await getInningsSummaryRequest(requestMatchId, {
           innings,
           signal: controller.signal,
         });
-        if (!mountedRef.current || requestId !== summaryRequestRef.current) {
+        if (!isCurrentSummary()) {
           return;
         }
         const text = typeof data?.summary === 'string' ? data.summary.trim() : '';
         setSummary(text);
       } catch (err) {
-        if (
-          err?.name === 'AbortError' ||
-          !mountedRef.current ||
-          requestId !== summaryRequestRef.current
-        ) {
+        if (err?.name === 'AbortError' || !isCurrentSummary()) {
           return;
         }
         if (err?.status === 503) {
@@ -135,7 +153,7 @@ export function useAiAssistant({ matchId, maxHistory = MAX_QA_HISTORY } = {}) {
         }
         setSummary('');
       } finally {
-        if (mountedRef.current && requestId === summaryRequestRef.current) {
+        if (isCurrentSummary()) {
           setSummaryLoading(false);
         }
       }
@@ -186,16 +204,23 @@ export function useAiAssistant({ matchId, maxHistory = MAX_QA_HISTORY } = {}) {
         return { ok: false };
       }
 
+      const requestMatchId = matchId;
+      const requestId = ++askRequestRef.current;
+      const isCurrentAsk = () =>
+        mountedRef.current &&
+        activeMatchIdRef.current === requestMatchId &&
+        askRequestRef.current === requestId;
+
       askingRef.current = true;
       setIsAsking(true);
       setAskError('');
       setAskErrorKind(null);
 
       try {
-        const data = await askMatchQuestionRequest(matchId, {
+        const data = await askMatchQuestionRequest(requestMatchId, {
           question: validation.text,
         });
-        if (!mountedRef.current) {
+        if (!isCurrentAsk()) {
           return { ok: false };
         }
 
@@ -217,7 +242,7 @@ export function useAiAssistant({ matchId, maxHistory = MAX_QA_HISTORY } = {}) {
         setQuestion('');
         return { ok: true, entry };
       } catch (err) {
-        if (!mountedRef.current) {
+        if (!isCurrentAsk()) {
           return { ok: false };
         }
         const status = err?.status ?? 0;
@@ -250,9 +275,11 @@ export function useAiAssistant({ matchId, maxHistory = MAX_QA_HISTORY } = {}) {
 
         return { ok: false, error: err };
       } finally {
-        askingRef.current = false;
-        if (mountedRef.current) {
-          setIsAsking(false);
+        if (askRequestRef.current === requestId) {
+          askingRef.current = false;
+          if (mountedRef.current) {
+            setIsAsking(false);
+          }
         }
       }
     },

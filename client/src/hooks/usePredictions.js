@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   getLeaderboardRequest,
   getMyPredictionsRequest,
@@ -33,20 +33,30 @@ export function usePredictions({ matchId, isAuthenticated }) {
   const [submitError, setSubmitError] = useState('');
   const [submitSuccess, setSubmitSuccess] = useState('');
 
+  // Independent monotonic request IDs prevent stale overlapping refreshes from overwriting newer state.
+  const leaderboardRequestRef = useRef(0);
+  const myPredictionsRequestRef = useRef(0);
+
   const refreshLeaderboard = useCallback(
     async ({ signal } = {}) => {
+      const requestId = ++leaderboardRequestRef.current;
       setLeaderboardLoading(true);
       setLeaderboardError('');
       try {
         const data = await getLeaderboardRequest(matchId, { signal });
+        if (requestId !== leaderboardRequestRef.current) {
+          return;
+        }
         setLeaderboard(Array.isArray(data?.leaderboard) ? data.leaderboard : []);
       } catch (err) {
-        if (err?.name === 'AbortError') {
+        if (err?.name === 'AbortError' || requestId !== leaderboardRequestRef.current) {
           return;
         }
         setLeaderboardError(err?.message || 'Unable to load leaderboard.');
       } finally {
-        setLeaderboardLoading(false);
+        if (requestId === leaderboardRequestRef.current) {
+          setLeaderboardLoading(false);
+        }
       }
     },
     [matchId]
@@ -55,25 +65,30 @@ export function usePredictions({ matchId, isAuthenticated }) {
   const refreshMyPredictions = useCallback(
     async ({ signal, silent = false } = {}) => {
       if (!isAuthenticated) {
+        myPredictionsRequestRef.current += 1;
         setMyPredictions([]);
         setPredictionsError('');
         setPredictionsLoading(false);
         return;
       }
+      const requestId = ++myPredictionsRequestRef.current;
       if (!silent) {
         setPredictionsLoading(true);
       }
       setPredictionsError('');
       try {
         const data = await getMyPredictionsRequest(matchId, { signal });
+        if (requestId !== myPredictionsRequestRef.current) {
+          return;
+        }
         setMyPredictions(Array.isArray(data?.predictions) ? data.predictions : []);
       } catch (err) {
-        if (err?.name === 'AbortError') {
+        if (err?.name === 'AbortError' || requestId !== myPredictionsRequestRef.current) {
           return;
         }
         setPredictionsError(err?.message || 'Unable to load your predictions.');
       } finally {
-        if (!silent) {
+        if (!silent && requestId === myPredictionsRequestRef.current) {
           setPredictionsLoading(false);
         }
       }
@@ -109,6 +124,8 @@ export function usePredictions({ matchId, isAuthenticated }) {
       if (!event || !Array.isArray(event.leaderboard)) {
         return;
       }
+      // Invalidate any older in-flight HTTP leaderboard fetch so it cannot overwrite the WS snapshot.
+      leaderboardRequestRef.current += 1;
       setLeaderboard(event.leaderboard);
       setLeaderboardError('');
       setLeaderboardLoading(false);

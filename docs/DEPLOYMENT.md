@@ -110,7 +110,7 @@ Express HTTP rate limiting (`req.ip`) and WebSocket per-IP connection limits sha
 | Endpoint | Purpose | Healthy response | Unhealthy response |
 |---|---|---|---|
 | `GET /api/health` | **Liveness** (exact contract; does not query PostgreSQL) | `200 {"status":"ok"}` | *(Process unreachable)* |
-| `GET /health` | **Readiness** (runs `SELECT 1` on PostgreSQL pool) | `200 {"status":"ok","service":"krikbuzz-live-api","timestamp":"...","database":{"status":"connected"}}` | `503 {"status":"degraded",...,"database":{"status":"error"|"not_configured"}}` |
+| `GET /health` | **Readiness** (runs `SELECT 1` on PostgreSQL pool) | `200 {"status":"ok","service":"krikbuzz-live-api","timestamp":"...","database":{"status":"connected"}}` | `503 {"status":"degraded",...,"database":{"status":"error","code":"<DB_ERROR_CODE>"}}` or `{"status":"not_configured"}` |
 
 Point container/orchestrator liveness probes at `/api/health` and load-balancer readiness checks at `/health`.
 

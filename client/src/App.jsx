@@ -109,24 +109,26 @@ function MatchWorkspace() {
         Skip to main content
       </a>
 
-      <AppHeader
-        matchId={matchId}
-        user={user}
-        isAuthenticated={isAuthenticated}
-        onOpenAuth={() => openAuthModal('login')}
-        onLogout={logout}
-      />
+      <div className="sticky top-0 z-30">
+        <AppHeader
+          matchId={matchId}
+          user={user}
+          isAuthenticated={isAuthenticated}
+          onOpenAuth={() => openAuthModal('login')}
+          onLogout={logout}
+        />
 
-      <MobileTabs
-        tabs={DEFAULT_TABS}
-        activeTab={activeTab}
-        onChange={setActiveTab}
-      />
+        <MobileTabs
+          tabs={DEFAULT_TABS}
+          activeTab={activeTab}
+          onChange={setActiveTab}
+        />
+      </div>
 
       <main
         id="main-content"
         tabIndex={-1}
-        className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:py-8"
+        className="mx-auto w-full max-w-7xl flex-1 scroll-mt-32 px-4 py-6 sm:px-6 lg:scroll-mt-20 lg:py-8"
       >
         <div className="space-y-4">
           {sessionNotice && (

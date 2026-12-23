@@ -61,7 +61,7 @@ export default function MobileTabs({
   return (
     <nav
       aria-label="Match sections"
-      className="sticky top-[65px] z-20 border-b border-slate-800 bg-slate-950/95 backdrop-blur-md lg:hidden"
+      className="border-b border-slate-800 bg-slate-950/95 backdrop-blur-md lg:hidden"
     >
       <div
         role="tablist"

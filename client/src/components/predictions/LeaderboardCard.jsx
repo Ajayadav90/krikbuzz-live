@@ -70,22 +70,22 @@ export default function LeaderboardCard({
         </div>
       ) : (
         <div className="mt-4 overflow-x-auto">
-          <table className="w-full min-w-[20rem] border-collapse text-left text-sm">
+          <table className="w-full border-collapse text-left text-xs sm:text-sm">
             <caption className="visually-hidden">
               Match prediction leaderboard ranked by total points
             </caption>
             <thead>
-              <tr className="border-b border-slate-800 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                <th scope="col" className="pb-2 pr-2">
+              <tr className="border-b border-slate-800 text-[10px] font-semibold uppercase tracking-wide text-slate-400 sm:text-[11px]">
+                <th scope="col" className="pb-2 pr-1.5 sm:pr-2">
                   Rank
                 </th>
-                <th scope="col" className="pb-2 pr-2">
+                <th scope="col" className="pb-2 pr-1.5 sm:pr-2">
                   Player
                 </th>
-                <th scope="col" className="pb-2 pr-2 text-right">
+                <th scope="col" className="pb-2 pr-1.5 text-right sm:pr-2">
                   Pts
                 </th>
-                <th scope="col" className="pb-2 pr-2 text-right">
+                <th scope="col" className="pb-2 pr-1.5 text-right sm:pr-2">
                   Preds
                 </th>
                 <th scope="col" className="pb-2 text-right">
@@ -101,24 +101,24 @@ export default function LeaderboardCard({
                     key={row.user_id}
                     className={isMe ? 'bg-emerald-500/10' : ''}
                   >
-                    <td className="py-2.5 pr-2 font-mono text-xs font-bold text-slate-300 tabular-nums">
+                    <td className="whitespace-nowrap py-2.5 pr-1.5 font-mono text-xs font-bold text-slate-300 tabular-nums sm:pr-2">
                       #{row.rank}
                     </td>
-                    <td className="max-w-[9rem] truncate py-2.5 pr-2 font-medium text-white">
+                    <td className="max-w-[6.5rem] truncate py-2.5 pr-1.5 font-medium text-white sm:max-w-[9rem] sm:pr-2">
                       {row.name}
                       {isMe && (
-                        <span className="ml-1.5 text-[10px] font-semibold uppercase text-emerald-300">
+                        <span className="ml-1 text-[10px] font-semibold uppercase text-emerald-300 sm:ml-1.5">
                           You
                         </span>
                       )}
                     </td>
-                    <td className="py-2.5 pr-2 text-right font-mono font-bold text-emerald-300 tabular-nums">
+                    <td className="whitespace-nowrap py-2.5 pr-1.5 text-right font-mono font-bold text-emerald-300 tabular-nums sm:pr-2">
                       {row.total_points}
                     </td>
-                    <td className="py-2.5 pr-2 text-right font-mono text-xs text-slate-300 tabular-nums">
+                    <td className="whitespace-nowrap py-2.5 pr-1.5 text-right font-mono text-xs text-slate-300 tabular-nums sm:pr-2">
                       {row.predictions_count}
                     </td>
-                    <td className="py-2.5 text-right font-mono text-xs text-slate-300 tabular-nums">
+                    <td className="whitespace-nowrap py-2.5 text-right font-mono text-xs text-slate-300 tabular-nums">
                       {row.exact_hits}
                     </td>
                   </tr>

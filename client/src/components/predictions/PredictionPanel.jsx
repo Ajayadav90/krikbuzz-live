@@ -166,13 +166,14 @@ export default function PredictionPanel({
                 <legend className="text-xs font-semibold uppercase tracking-wide text-slate-400">
                   Run bucket for Innings {target.innings}, {formatOverLabel(target.over)}
                 </legend>
-                <div className="mt-2 grid grid-cols-3 gap-2">
+                <div className="mt-2 grid grid-cols-3 gap-1.5 sm:gap-2">
                   {PREDICTION_BUCKETS.map((option) => {
                     const checked = selectedBucket === option.value;
+                    const compactLabel = option.value.replace('-', '–');
                     return (
                       <label
                         key={option.value}
-                        className={`relative flex min-h-[48px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-2 py-2.5 text-center text-sm font-semibold transition-colors ${
+                        className={`relative flex min-h-[48px] cursor-pointer items-center justify-center gap-1 rounded-xl border px-1.5 py-2.5 text-center font-semibold transition-colors sm:gap-1.5 sm:px-2 ${
                           checked
                             ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100'
                             : 'border-slate-700 bg-slate-950/60 text-slate-300 hover:border-slate-500 hover:text-white'
@@ -203,8 +204,9 @@ export default function PredictionPanel({
                             <path d="m5 13 4 4L19 7" />
                           </svg>
                         )}
-                        <span className="font-mono text-xs sm:text-sm">
-                          {option.label}
+                        <span className="whitespace-nowrap font-mono text-xs sm:text-sm">
+                          {compactLabel}
+                          <span className="sr-only sm:not-sr-only"> runs</span>
                         </span>
                       </label>
                     );

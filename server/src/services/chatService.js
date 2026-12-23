@@ -81,12 +81,26 @@ export function createChatService({
       throw error;
     }
 
-    const moderation = await moderateMessage({
-      matchId: match.id,
-      userId,
-      text,
-    });
-    if (!moderation || moderation.allowed !== true) {
+    let moderation;
+    try {
+      moderation = await moderateMessage({
+        matchId: match.id,
+        userId,
+        text,
+      });
+    } catch (err) {
+      if (err instanceof AppError) {
+        throw err;
+      }
+      logger.error(`[chatService] Moderation failed for match=${match.id} code=${getSafeErrorTag(err)}`);
+      throw new AppError(503, 'MODERATION_UNAVAILABLE', 'Chat moderation is temporarily unavailable');
+    }
+
+    if (!moderation || typeof moderation.allowed !== 'boolean') {
+      throw new AppError(503, 'MODERATION_UNAVAILABLE', 'Chat moderation is temporarily unavailable');
+    }
+
+    if (!moderation.allowed) {
       throw new AppError(
         422,
         'MODERATION_REJECTED',

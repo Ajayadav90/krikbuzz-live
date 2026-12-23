@@ -9,7 +9,7 @@ const envSchema = z.object({
   JWT_EXPIRES_IN: z.string().trim().default('7d'),
   AI_PROVIDER: z.enum(['gemini', 'mock']).default('gemini'),
   GEMINI_API_KEY: z.string().trim().optional(),
-  GEMINI_MODEL: z.string().trim().default('gemini-2.0-flash'),
+  GEMINI_MODEL: z.string().trim().default('gemini-3.5-flash-lite'),
 });
 
 /**

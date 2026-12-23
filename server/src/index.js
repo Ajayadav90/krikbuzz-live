@@ -5,6 +5,7 @@ import { initPool, checkDatabaseConnection, closePool } from './db/pool.js';
 import { createAuthService } from './services/authService.js';
 import { createPredictionService } from './services/predictionService.js';
 import { createChatService } from './services/chatService.js';
+import { createModerationProvider } from './ai/moderationProvider.js';
 import { createOverSettlementHandler } from './services/overSettlementHandler.js';
 import { createApp } from './app.js';
 import { buildChatMessage } from './ws/wsProtocol.js';
@@ -49,9 +50,14 @@ if (env.databaseUrl) {
     db: pool,
     matchQueries: liveEngine.matchQueries,
   });
+  const moderationProvider = createModerationProvider({
+    env,
+    logger: console,
+  });
   chatService = createChatService({
     db: pool,
     matchQueries: liveEngine.matchQueries,
+    moderateMessage: moderationProvider.moderateMessage,
     onMessagePersisted: ({ matchId, message }) => {
       if (wsHub) {
         wsHub.broadcastMatchEvent(matchId, buildChatMessage({ matchId, message }));

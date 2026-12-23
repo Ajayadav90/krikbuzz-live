@@ -30,4 +30,8 @@ export class AppError extends Error {
   static tooManyRequests(message = 'Too many requests') {
     return new AppError(429, 'RATE_LIMITED', message);
   }
+
+  static serviceUnavailable(message = 'Service temporarily unavailable') {
+    return new AppError(503, 'SERVICE_UNAVAILABLE', message);
+  }
 }

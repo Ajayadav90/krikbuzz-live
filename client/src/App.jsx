@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { DEFAULT_MATCH_ID } from './config/env.js';
+import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { useMatchSocket } from './hooks/useMatchSocket.js';
 import AppHeader from './components/layout/AppHeader.jsx';
 import MobileTabs, { DEFAULT_TABS } from './components/layout/MobileTabs.jsx';
@@ -7,6 +8,7 @@ import StatusBanner from './components/ui/StatusBanner.jsx';
 import ScoreHero from './components/match/ScoreHero.jsx';
 import BallFeed from './components/match/BallFeed.jsx';
 import OverBreakdown from './components/match/OverBreakdown.jsx';
+import AuthModal from './components/auth/AuthModal.jsx';
 
 function PlaceholderCard({
   id,
@@ -87,10 +89,12 @@ function getConnectionBanner({ status, error, hasScore, reconnect }) {
   return null;
 }
 
-export default function App() {
+function MatchWorkspace() {
   const [activeTab, setActiveTab] = useState('live');
+  const [authModal, setAuthModal] = useState({ open: false, mode: 'login' });
   const matchId = DEFAULT_MATCH_ID;
 
+  const { user, isAuthenticated, logout, sessionNotice, clearSessionNotice } = useAuth();
   const { status, score, balls, lastSeq, error, reconnect } = useMatchSocket(matchId);
   const banner = getConnectionBanner({
     status,
@@ -98,6 +102,14 @@ export default function App() {
     hasScore: score !== null,
     reconnect,
   });
+
+  const openAuthModal = (mode = 'login') => {
+    setAuthModal({ open: true, mode });
+  };
+
+  const closeAuthModal = () => {
+    setAuthModal((prev) => ({ ...prev, open: false }));
+  };
 
   const isVisibleOnMobile = (tabId) => (activeTab === tabId ? 'block' : 'hidden');
 
@@ -110,7 +122,13 @@ export default function App() {
         Skip to main content
       </a>
 
-      <AppHeader matchId={matchId} />
+      <AppHeader
+        matchId={matchId}
+        user={user}
+        isAuthenticated={isAuthenticated}
+        onOpenAuth={() => openAuthModal('login')}
+        onLogout={logout}
+      />
 
       <MobileTabs
         tabs={DEFAULT_TABS}
@@ -124,6 +142,18 @@ export default function App() {
         className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:py-8"
       >
         <div className="space-y-4">
+          {sessionNotice && (
+            <StatusBanner
+              variant="offline"
+              title="Session expired"
+              message={sessionNotice}
+              retryLabel="Sign in"
+              onRetry={() => {
+                clearSessionNotice();
+                openAuthModal('login');
+              }}
+            />
+          )}
           <ScoreHero
             matchId={matchId}
             score={score}
@@ -172,6 +202,15 @@ export default function App() {
                     </span>
                   ))}
                 </div>
+                {!isAuthenticated && (
+                  <button
+                    type="button"
+                    onClick={() => openAuthModal('login')}
+                    className="mt-4 inline-flex min-h-[38px] items-center rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20"
+                  >
+                    Sign in to submit predictions
+                  </button>
+                )}
               </PlaceholderCard>
             </div>
 
@@ -187,6 +226,15 @@ export default function App() {
                 <div className="mt-4 rounded-xl border border-dashed border-slate-700/80 bg-slate-950/40 p-4 text-center text-sm text-slate-400">
                   Chat history and message composer placeholder.
                 </div>
+                {!isAuthenticated && (
+                  <button
+                    type="button"
+                    onClick={() => openAuthModal('login')}
+                    className="mt-3 inline-flex min-h-[38px] items-center rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20"
+                  >
+                    Sign in to send messages
+                  </button>
+                )}
               </PlaceholderCard>
             </div>
 
@@ -210,10 +258,24 @@ export default function App() {
 
       <footer className="border-t border-slate-800/80 bg-slate-950/80">
         <div className="mx-auto flex max-w-7xl flex-col gap-1 px-4 py-4 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <span>Krikbuzz Live — Live Match Engine UI (Phase 7.3)</span>
-          <span>Predictions, Chat &amp; AI arrive in Phases 7.4–7.7</span>
+          <span>Krikbuzz Live — Live Match &amp; Auth (Phase 7.4)</span>
+          <span>Predictions, Chat &amp; AI arrive in Phases 7.5–7.7</span>
         </div>
       </footer>
+
+      <AuthModal
+        isOpen={authModal.open}
+        initialMode={authModal.mode}
+        onClose={closeAuthModal}
+      />
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <MatchWorkspace />
+    </AuthProvider>
   );
 }

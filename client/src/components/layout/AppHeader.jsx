@@ -1,9 +1,14 @@
 /**
  * Responsive top header for Krikbuzz Live.
- * Displays brand identity, active match identifier, and a placeholder signed-out
- * account action (authentication will be connected in Phase 7.4).
+ * Displays brand identity, active match identifier, and real sign-in/account controls.
  */
-export default function AppHeader({ matchId = 'demo' }) {
+export default function AppHeader({
+  matchId = 'demo',
+  user = null,
+  isAuthenticated = false,
+  onOpenAuth = null,
+  onLogout = null,
+}) {
   return (
     <header className="sticky top-0 z-30 border-b border-slate-800/90 bg-slate-950/90 backdrop-blur-md">
       <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
@@ -43,27 +48,49 @@ export default function AppHeader({ matchId = 'demo' }) {
           <span className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[11px] font-medium text-slate-300 sm:hidden">
             {matchId}
           </span>
-          <button
-            type="button"
-            disabled
-            aria-label="Sign in (authentication pending)"
-            className="inline-flex min-h-[40px] cursor-not-allowed items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-sm font-medium text-slate-300 opacity-80 transition-colors sm:px-3.5"
-          >
-            <svg
-              aria-hidden="true"
-              className="h-4 w-4 text-slate-400"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.9"
-              strokeLinecap="round"
-              strokeLinejoin="round"
+
+          {isAuthenticated && user ? (
+            <div className="flex items-center gap-2">
+              <span
+                className="inline-flex max-w-[10rem] items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-950/50 px-2.5 py-1.5 text-xs font-semibold text-emerald-200 sm:max-w-[12rem] sm:text-sm"
+                title={user.name}
+              >
+                <span
+                  aria-hidden="true"
+                  className="h-2 w-2 shrink-0 rounded-full bg-emerald-400"
+                />
+                <span className="truncate">{user.name}</span>
+              </span>
+              <button
+                type="button"
+                onClick={onLogout}
+                className="inline-flex min-h-[40px] items-center rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:border-slate-500 hover:bg-slate-800 sm:text-sm"
+              >
+                Sign out
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-emerald-500/45 bg-emerald-500/15 px-3 py-1.5 text-sm font-semibold text-emerald-200 transition-colors hover:bg-emerald-500/25 sm:px-3.5"
             >
-              <circle cx="12" cy="8" r="4" />
-              <path d="M5 20a7 7 0 0 1 14 0" />
-            </svg>
-            <span>Sign in</span>
-          </button>
+              <svg
+                aria-hidden="true"
+                className="h-4 w-4 text-emerald-300"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <circle cx="12" cy="8" r="4" />
+                <path d="M5 20a7 7 0 0 1 14 0" />
+              </svg>
+              <span>Sign in</span>
+            </button>
+          )}
         </div>
       </div>
     </header>

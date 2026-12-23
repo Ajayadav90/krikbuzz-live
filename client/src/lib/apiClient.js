@@ -93,10 +93,27 @@ function buildErrorFromResponse(response, body) {
   });
 }
 
+let authBridge = {
+  getToken: null,
+  onUnauthorized: null,
+};
+
+/**
+ * Registers runtime auth callbacks from AuthContext without introducing circular imports.
+ * Only requests made with `auth: true` (or an explicit `token`) attach Authorization
+ * or invoke `onUnauthorized` on HTTP 401.
+ */
+export function configureApiAuth({ getToken = null, onUnauthorized = null } = {}) {
+  authBridge = {
+    getToken: typeof getToken === 'function' ? getToken : null,
+    onUnauthorized: typeof onUnauthorized === 'function' ? onUnauthorized : null,
+  };
+}
+
 /**
  * Native fetch wrapper with centralized base URL, JSON serialization, optional
- * Bearer authentication, standardized ApiError mapping, and an optional onUnauthorized
- * hook ready for Phase 7.4 session-expiration handling.
+ * Bearer authentication, standardized ApiError mapping, and session-expiration
+ * handling for authenticated requests.
  *
  * Never logs tokens, passwords, request bodies, or sensitive responses.
  */
@@ -106,6 +123,7 @@ export async function apiRequest(
     method = 'GET',
     body = undefined,
     token = null,
+    auth = false,
     headers = {},
     signal = undefined,
     onUnauthorized = null,
@@ -117,8 +135,16 @@ export async function apiRequest(
     ...headers,
   };
 
-  if (typeof token === 'string' && token.trim().length > 0) {
-    requestHeaders.Authorization = `Bearer ${token.trim()}`;
+  const explicitToken = typeof token === 'string' ? token.trim() : '';
+  const bridgeToken =
+    !explicitToken && auth && typeof authBridge.getToken === 'function'
+      ? String(authBridge.getToken() ?? '').trim()
+      : '';
+  const resolvedToken = explicitToken || bridgeToken;
+  const isAuthenticatedRequest = resolvedToken.length > 0;
+
+  if (isAuthenticatedRequest) {
+    requestHeaders.Authorization = `Bearer ${resolvedToken}`;
   }
 
   const hasBody = body !== undefined;
@@ -150,8 +176,19 @@ export async function apiRequest(
 
   if (!response.ok) {
     const apiError = buildErrorFromResponse(response, parsedBody);
-    if (apiError.status === 401 && typeof onUnauthorized === 'function') {
-      onUnauthorized(apiError);
+    const unauthorizedHandler =
+      typeof onUnauthorized === 'function'
+        ? onUnauthorized
+        : isAuthenticatedRequest
+          ? authBridge.onUnauthorized
+          : null;
+
+    if (apiError.status === 401 && typeof unauthorizedHandler === 'function') {
+      try {
+        unauthorizedHandler(apiError);
+      } catch {
+        // Never mask the original ApiError(401) if the cleanup callback fails.
+      }
     }
     throw apiError;
   }

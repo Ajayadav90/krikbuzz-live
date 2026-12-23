@@ -1,8 +1,12 @@
 import { useState } from 'react';
 import { DEFAULT_MATCH_ID } from './config/env.js';
+import { useMatchSocket } from './hooks/useMatchSocket.js';
 import AppHeader from './components/layout/AppHeader.jsx';
 import MobileTabs, { DEFAULT_TABS } from './components/layout/MobileTabs.jsx';
 import StatusBanner from './components/ui/StatusBanner.jsx';
+import ScoreHero from './components/match/ScoreHero.jsx';
+import BallFeed from './components/match/BallFeed.jsx';
+import OverBreakdown from './components/match/OverBreakdown.jsx';
 
 function PlaceholderCard({
   id,
@@ -39,9 +43,61 @@ function PlaceholderCard({
   );
 }
 
+function getConnectionBanner({ status, error, hasScore, reconnect }) {
+  if (status === 'connecting') {
+    return {
+      variant: 'connecting',
+      title: 'Connecting to live match stream',
+      message: 'Syncing persisted deliveries and subscribing to real-time updates.',
+      onRetry: null,
+    };
+  }
+  if (status === 'reconnecting') {
+    return {
+      variant: 'connecting',
+      title: 'Reconnecting to live stream',
+      message: error || 'Replaying any missed deliveries automatically.',
+      onRetry: reconnect,
+    };
+  }
+  if (status === 'offline') {
+    return {
+      variant: 'offline',
+      title: 'Offline',
+      message: error || 'Network connection lost. Live updates will resume once you are back online.',
+      onRetry: reconnect,
+    };
+  }
+  if (status === 'error') {
+    return {
+      variant: 'error',
+      title: 'Live stream error',
+      message: error || 'Unable to maintain the WebSocket connection.',
+      onRetry: reconnect,
+    };
+  }
+  if (status === 'connected' && !hasScore) {
+    return {
+      variant: 'empty',
+      title: 'Connected — waiting for first delivery',
+      message: 'No balls have been persisted for this match yet. Live updates will appear automatically.',
+      onRetry: null,
+    };
+  }
+  return null;
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState('live');
   const matchId = DEFAULT_MATCH_ID;
+
+  const { status, score, balls, lastSeq, error, reconnect } = useMatchSocket(matchId);
+  const banner = getConnectionBanner({
+    status,
+    error,
+    hasScore: score !== null,
+    reconnect,
+  });
 
   const isVisibleOnMobile = (tabId) => (activeTab === tabId ? 'block' : 'hidden');
 
@@ -67,82 +123,35 @@ export default function App() {
         tabIndex={-1}
         className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:py-8"
       >
-        {/* Central live match header area (no fake score or fake live status) */}
-        <section
-          aria-labelledby="match-overview-heading"
-          className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 shadow-xl shadow-black/25 sm:p-6"
-        >
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0">
-              <p className="text-xs font-semibold uppercase tracking-wider text-emerald-300">
-                Match Center
-              </p>
-              <h1
-                id="match-overview-heading"
-                className="mt-1 text-2xl font-bold tracking-tight text-white sm:text-3xl"
-              >
-                Krikbuzz Match:{' '}
-                <span className="font-mono text-emerald-300">{matchId}</span>
-              </h1>
-              <p className="mt-1.5 text-sm text-slate-400">
-                Responsive broadcast shell ready for real-time backend integration.
-              </p>
-            </div>
-            <div className="flex shrink-0 flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-2 rounded-full border border-slate-700 bg-slate-950/80 px-3 py-1.5 text-xs font-medium text-slate-300">
-                <span
-                  aria-hidden="true"
-                  className="h-2 w-2 rounded-full bg-slate-500"
-                />
-                Stream not connected yet
-              </span>
-            </div>
-          </div>
-
-          <StatusBanner
-            variant="empty"
-            title="Placeholder workspace"
-            message="No live scores, players, predictions, or chat messages are shown yet. Live WebSocket streaming will be connected in Phase 7.3."
-            className="mt-5"
+        <div className="space-y-4">
+          <ScoreHero
+            matchId={matchId}
+            score={score}
+            balls={balls}
+            status={status}
+            lastSeq={lastSeq}
           />
-        </section>
+          {banner && (
+            <StatusBanner
+              variant={banner.variant}
+              title={banner.title}
+              message={banner.message}
+              onRetry={banner.onRetry}
+            />
+          )}
+        </div>
 
         {/* Responsive workspace: single active tab on mobile, 2-column broadcast grid on desktop */}
         <div className="mt-6 grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
-          {/* Primary column: Live scorecard, ball feed, and over summary */}
+          {/* Primary column: Live ball feed & over breakdown */}
           <div
             className={`${isVisibleOnMobile('live')} space-y-5 lg:col-span-7 lg:block`}
           >
-            <PlaceholderCard
-              id="section-live"
-              headingId="heading-live"
-              eyebrow="Live Match"
-              title="Scorecard &amp; Ball-by-Ball Feed"
-              description="Cumulative score snapshots, over breakdowns, and live delivery commentary streamed over WebSocket will appear here."
-              phaseLabel="Phase 7.3"
-            >
-              <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-                {['Score', 'Overs', 'Run Rate', 'Last Ball'].map((label) => (
-                  <div
-                    key={label}
-                    className="rounded-xl border border-dashed border-slate-700/80 bg-slate-950/50 p-3"
-                  >
-                    <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
-                      {label}
-                    </p>
-                    <p className="mt-1 font-mono text-base font-semibold text-slate-400">
-                      —
-                    </p>
-                  </div>
-                ))}
-              </div>
-              <div className="mt-4 rounded-xl border border-dashed border-slate-700/80 bg-slate-950/40 p-4 text-center text-sm text-slate-400">
-                Waiting for live WebSocket ball feed integration.
-              </div>
-            </PlaceholderCard>
+            <BallFeed balls={balls} />
+            <OverBreakdown score={score} />
           </div>
 
-          {/* Secondary column: Predictions, Chat, and AI features */}
+          {/* Secondary column: Predictions, Chat, and AI placeholders */}
           <div className="space-y-5 lg:col-span-5">
             <div className={`${isVisibleOnMobile('predict')} lg:block`}>
               <PlaceholderCard
@@ -150,7 +159,7 @@ export default function App() {
                 headingId="heading-predict"
                 eyebrow="Predictions &amp; Rankings"
                 title="Over Predictions &amp; Leaderboard"
-                description="Pick run buckets (0–5, 6–10, 11+) for upcoming zero-based overs and track live ranked leaderboard updates."
+                description="Pick run buckets (0–5, 6–10, 11+) for upcoming overs and track live ranked leaderboard updates."
                 phaseLabel="Phase 7.5"
               >
                 <div className="mt-4 flex flex-wrap gap-2">
@@ -201,8 +210,8 @@ export default function App() {
 
       <footer className="border-t border-slate-800/80 bg-slate-950/80">
         <div className="mx-auto flex max-w-7xl flex-col gap-1 px-4 py-4 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <span>Krikbuzz Live — Core Frontend Foundation (Phase 7.2)</span>
-          <span>API &amp; WebSocket integration arrives in Phases 7.3–7.7</span>
+          <span>Krikbuzz Live — Live Match Engine UI (Phase 7.3)</span>
+          <span>Predictions, Chat &amp; AI arrive in Phases 7.4–7.7</span>
         </div>
       </footer>
     </div>

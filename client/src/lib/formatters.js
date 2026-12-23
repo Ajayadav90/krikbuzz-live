@@ -71,6 +71,7 @@ const CONNECTION_STATUS_LABELS = Object.freeze({
   idle: 'Not connected',
   connecting: 'Connecting',
   replaying: 'Syncing replay',
+  connected: 'Connected',
   live: 'Live',
   reconnecting: 'Reconnecting',
   offline: 'Offline',

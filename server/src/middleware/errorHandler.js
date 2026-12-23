@@ -37,6 +37,15 @@ export function createErrorHandler({ nodeEnv = 'development' } = {}) {
       });
     }
 
+    if (err?.type === 'entity.too.large' || err?.status === 413) {
+      return res.status(413).json({
+        error: {
+          code: 'PAYLOAD_TOO_LARGE',
+          message: 'Request payload exceeds the maximum allowed size',
+        },
+      });
+    }
+
     if (err?.type === 'entity.parse.failed' || err instanceof SyntaxError) {
       return res.status(400).json({
         error: {

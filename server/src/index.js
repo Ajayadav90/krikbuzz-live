@@ -17,6 +17,7 @@ import {
   createGracefulShutdown,
   createLiveEngine,
   getSafeErrorTag,
+  registerFatalHandlers,
 } from './liveEngine.js';
 
 const env = parseEnv(process.env);
@@ -87,6 +88,10 @@ if (env.databaseUrl) {
   wsHub = createWebSocketHub({
     matchService: liveEngine.matchService,
     allowedOrigins: env.corsOrigins,
+    maxTotalConnections: env.wsMaxConnections,
+    maxConnectionsPerIp: env.wsMaxConnectionsPerIp,
+    trustProxy: env.trustProxy,
+    trustedProxyIps: env.trustedProxyIps,
     logger: console,
   });
   handleOverSettlement = createOverSettlementHandler({
@@ -123,9 +128,9 @@ const shutdown = createGracefulShutdown({
   logger: console,
 });
 
-function requestShutdown(signal) {
+function requestShutdown(signal, options) {
   shuttingDown = true;
-  return shutdown(signal);
+  return shutdown(signal, options);
 }
 
 process.on('SIGINT', () => {
@@ -133,6 +138,10 @@ process.on('SIGINT', () => {
 });
 process.on('SIGTERM', () => {
   requestShutdown('SIGTERM');
+});
+registerFatalHandlers({
+  onFatal: (eventName) => requestShutdown(eventName, { exitCode: 1, fatal: true }),
+  logger: console,
 });
 
 async function startServer() {
@@ -147,8 +156,7 @@ async function startServer() {
       );
     } catch (err) {
       console.error(`[startup] Failed to start demo live match engine (${getSafeErrorTag(err)}).`);
-      await requestShutdown('STARTUP_FAILURE');
-      process.exitCode = 1;
+      await requestShutdown('STARTUP_FAILURE', { exitCode: 1 });
       return;
     }
   } else {
@@ -162,8 +170,7 @@ async function startServer() {
   await new Promise((resolve) => {
     const onError = async (err) => {
       console.error(`[startup] Failed to bind HTTP server (${getSafeErrorTag(err)}).`);
-      await requestShutdown('LISTEN_FAILURE');
-      process.exitCode = 1;
+      await requestShutdown('LISTEN_FAILURE', { exitCode: 1 });
       resolve();
     };
 
@@ -178,6 +185,5 @@ async function startServer() {
 
 startServer().catch(async (err) => {
   console.error(`[startup] Unexpected startup error (${getSafeErrorTag(err)}).`);
-  await requestShutdown('STARTUP_FAILURE');
-  process.exitCode = 1;
+  await requestShutdown('STARTUP_FAILURE', { exitCode: 1 });
 });

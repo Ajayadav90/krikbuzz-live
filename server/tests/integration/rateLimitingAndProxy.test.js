@@ -52,7 +52,7 @@ describe('Phase 9.2 rate limiting & TRUST_PROXY integration', () => {
     });
 
     const app = createApp({
-      env: createTestEnv({ TRUST_PROXY: '1' }),
+      env: createTestEnv({ TRUST_PROXY: '1', TRUSTED_PROXY_IPS: '127.0.0.1,::1' }),
       dbHealthCheck: async () => ({ status: 'connected' }),
       signupRateLimiter,
       loginRateLimiter,
@@ -183,7 +183,7 @@ describe('Phase 9.2 rate limiting & TRUST_PROXY integration', () => {
     });
 
     const app = createApp({
-      env: createTestEnv({ TRUST_PROXY: '1' }),
+      env: createTestEnv({ TRUST_PROXY: '1', TRUSTED_PROXY_IPS: '127.0.0.1,::1' }),
       dbHealthCheck: async () => ({ status: 'connected' }),
       inningsSummaryService,
       summaryRateLimiter,
@@ -261,10 +261,10 @@ describe('Phase 9.2 rate limiting & TRUST_PROXY integration', () => {
     assert.equal(spoofBlocked.status, 429);
     assert.equal(directLimiter.getTrackedKeyCount(), 1);
 
-    // TRUST_PROXY=1: Express takes ONLY the rightmost proxy-appended IP, ignoring spoofed leftmost IPs.
+    // TRUST_PROXY=1 with allowlisted 127.0.0.1/::1: Express takes ONLY rightmost proxy-appended IP.
     const proxyLimiter = createBoundedRateLimiter({ maxAttempts: 2, windowMs: 60_000 });
     const proxyApp = createApp({
-      env: createTestEnv({ TRUST_PROXY: '1' }),
+      env: createTestEnv({ TRUST_PROXY: '1', TRUSTED_PROXY_IPS: '127.0.0.1,::1' }),
       dbHealthCheck: async () => ({ status: 'connected' }),
       loginRateLimiter: proxyLimiter,
       authService: {
@@ -297,5 +297,35 @@ describe('Phase 9.2 rate limiting & TRUST_PROXY integration', () => {
       .send({ email: 'a@example.com', password: 'pw' });
     assert.equal(leftmostSpoofBlocked.status, 429);
     assert.equal(proxyLimiter.getTrackedKeyCount(), 1);
+
+    // TRUST_PROXY=1 with EMPTY TRUSTED_PROXY_IPS MUST trust NO peers (ignores X-Forwarded-For).
+    const emptyAllowlistLimiter = createBoundedRateLimiter({ maxAttempts: 1, windowMs: 60_000 });
+    const emptyAllowlistApp = createApp({
+      env: createTestEnv({ TRUST_PROXY: '1', TRUSTED_PROXY_IPS: '' }),
+      dbHealthCheck: async () => ({ status: 'connected' }),
+      loginRateLimiter: emptyAllowlistLimiter,
+      authService: {
+        async signup() { return {}; },
+        async login({ email }) {
+          return { token: 't', user: { id: 'u1', name: 'A', email, role: 'user' } };
+        },
+      },
+      signAccessTokenFn: () => 't',
+    });
+    assert.equal(
+      (await request(emptyAllowlistApp)
+        .post('/api/auth/login')
+        .set('X-Forwarded-For', '203.0.113.70')
+        .send({ email: 'a@example.com', password: 'pw' })).status,
+      200
+    );
+    assert.equal(
+      (await request(emptyAllowlistApp)
+        .post('/api/auth/login')
+        .set('X-Forwarded-For', '203.0.113.71')
+        .send({ email: 'a@example.com', password: 'pw' })).status,
+      429
+    );
+    assert.equal(emptyAllowlistLimiter.getTrackedKeyCount(), 1);
   });
 });

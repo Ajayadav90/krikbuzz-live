@@ -70,7 +70,7 @@ Respond ONLY with valid JSON matching:
  * so message content cannot break out of the data boundary.
  */
 export function wrapUntrustedMessage(text) {
-  const safeText = String(text ?? '').replaceAll('</USER_MESSAGE>', '<\\/USER_MESSAGE>');
+  const safeText = String(text ?? '').replace(/<\/USER_MESSAGE\s*>/gi, '<\\/USER_MESSAGE>');
   return `<USER_MESSAGE>\n${safeText}\n</USER_MESSAGE>`;
 }
 

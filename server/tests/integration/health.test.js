@@ -89,4 +89,34 @@ describe('HTTP foundation & /health', () => {
       .set('Origin', 'https://evil.example.com');
     assert.equal(denied.headers['access-control-allow-origin'], undefined);
   });
+
+  it('accepts JSON payloads within 100kb and rejects oversized payloads with 413 PAYLOAD_TOO_LARGE', async () => {
+    let controllerReached = false;
+    const app = createApp({
+      env: testEnv,
+      dbHealthCheck: async () => ({ status: 'connected' }),
+      aiAssistantService: {
+        async askQuestion() {
+          controllerReached = true;
+          return 'ok';
+        },
+      },
+    });
+
+    // Within 100kb: parses normally and reaches validation/handler.
+    const withinLimit = await request(app)
+      .post('/api/matches/demo/ask')
+      .send({ question: 'How many runs?' });
+    assert.equal(withinLimit.status, 200);
+    assert.equal(controllerReached, true);
+
+    // Over 100kb: rejected with 413 before reaching route controller.
+    controllerReached = false;
+    const oversized = await request(app)
+      .post('/api/matches/demo/ask')
+      .send({ question: 'x'.repeat(120 * 1024) });
+    assert.equal(oversized.status, 413);
+    assert.equal(oversized.body.error.code, 'PAYLOAD_TOO_LARGE');
+    assert.equal(controllerReached, false);
+  });
 });

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { parseTrustedProxyIps } from '../utils/proxyTrust.js';
 
 const NON_NEGATIVE_INT_PATTERN = /^\d+$/;
 
@@ -23,12 +24,30 @@ const trustProxySchema = z
     return z.NEVER;
   });
 
+const trustedProxyIpsSchema = z
+  .string()
+  .optional()
+  .transform((raw, ctx) => {
+    try {
+      return parseTrustedProxyIps(raw);
+    } catch (err) {
+      ctx.addIssue({
+        code: 'custom',
+        message: err.message,
+      });
+      return z.NEVER;
+    }
+  });
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(5000),
   DATABASE_URL: z.string().trim().optional(),
   CORS_ORIGIN: z.string().trim().default('http://localhost:5173'),
   TRUST_PROXY: trustProxySchema,
+  TRUSTED_PROXY_IPS: trustedProxyIpsSchema,
+  WS_MAX_CONNECTIONS: z.coerce.number().int().min(1).max(50_000).default(500),
+  WS_MAX_CONNECTIONS_PER_IP: z.coerce.number().int().min(1).max(10_000).default(10),
   JWT_SECRET: z.string().trim().optional(),
   JWT_EXPIRES_IN: z.string().trim().default('7d'),
   AI_PROVIDER: z.enum(['gemini', 'mock']).default('gemini'),
@@ -77,6 +96,9 @@ export function parseEnv(source = process.env) {
     databaseUrl: data.DATABASE_URL || '',
     corsOrigins,
     trustProxy: data.TRUST_PROXY,
+    trustedProxyIps: data.TRUSTED_PROXY_IPS,
+    wsMaxConnections: data.WS_MAX_CONNECTIONS,
+    wsMaxConnectionsPerIp: data.WS_MAX_CONNECTIONS_PER_IP,
     jwtSecret: data.JWT_SECRET || '',
     jwtExpiresIn: data.JWT_EXPIRES_IN,
     aiProvider: data.AI_PROVIDER,

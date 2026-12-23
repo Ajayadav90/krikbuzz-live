@@ -8,16 +8,51 @@ import {
   parseUpgradeRequest,
 } from './wsProtocol.js';
 import { createWsRooms } from './wsRooms.js';
+import {
+  createTrustedProxyMatcher,
+  normalizeIpAddress,
+  resolveClientIp,
+} from '../utils/proxyTrust.js';
 
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 30_000;
 const MAX_PAYLOAD_BYTES = 4 * 1024;
+export const DEFAULT_MAX_TOTAL_CONNECTIONS = 500;
+export const DEFAULT_MAX_CONNECTIONS_PER_IP = 10;
+export const DEFAULT_MAX_BUFFERED_BYTES = 1024 * 1024;
 
 const HTTP_STATUS_TEXT = {
   400: 'Bad Request',
   403: 'Forbidden',
   404: 'Not Found',
+  429: 'Too Many Requests',
   503: 'Service Unavailable',
 };
+
+function normalizeIp(rawIp) {
+  return normalizeIpAddress(rawIp) || 'unknown';
+}
+
+/**
+ * Resolves a WebSocket upgrade client IP safely using the exact same explicit
+ * trusted-proxy IP/CIDR allowlist and hop rules as Express.
+ */
+export function resolveUpgradeClientIp(
+  req,
+  { trustProxy = false, trustedProxyIps = [], trustedProxyMatcher = null } = {}
+) {
+  const matcher =
+    trustedProxyMatcher ??
+    (Array.isArray(trustedProxyIps) && trustedProxyIps.length > 0
+      ? createTrustedProxyMatcher(trustedProxyIps)
+      : null);
+
+  return resolveClientIp({
+    remoteAddress: req?.socket?.remoteAddress,
+    forwardedFor: req?.headers?.['x-forwarded-for'],
+    trustProxy,
+    trustedProxyMatcher: matcher,
+  });
+}
 
 function rejectUpgrade(socket, statusCode, message) {
   if (!socket || socket.destroyed) {
@@ -48,6 +83,11 @@ export function createWebSocketHub({
   matchService,
   allowedOrigins = [],
   maxBufferSize = MAX_BUFFER_SIZE,
+  maxTotalConnections = DEFAULT_MAX_TOTAL_CONNECTIONS,
+  maxConnectionsPerIp = DEFAULT_MAX_CONNECTIONS_PER_IP,
+  maxBufferedBytes = DEFAULT_MAX_BUFFERED_BYTES,
+  trustProxy = false,
+  trustedProxyIps = [],
   heartbeatIntervalMs = DEFAULT_HEARTBEAT_INTERVAL_MS,
   logger = console,
 } = {}) {
@@ -64,6 +104,15 @@ export function createWebSocketHub({
   if (!Number.isInteger(maxBufferSize) || maxBufferSize < 1) {
     throw new TypeError('maxBufferSize must be a positive integer');
   }
+  if (!Number.isInteger(maxTotalConnections) || maxTotalConnections < 1) {
+    throw new TypeError('maxTotalConnections must be a positive integer');
+  }
+  if (!Number.isInteger(maxConnectionsPerIp) || maxConnectionsPerIp < 1) {
+    throw new TypeError('maxConnectionsPerIp must be a positive integer');
+  }
+  if (!Number.isInteger(maxBufferedBytes) || maxBufferedBytes < 1) {
+    throw new TypeError('maxBufferedBytes must be a positive integer');
+  }
   if (!Number.isInteger(heartbeatIntervalMs) || heartbeatIntervalMs < 1) {
     throw new TypeError('heartbeatIntervalMs must be a positive integer');
   }
@@ -73,11 +122,44 @@ export function createWebSocketHub({
     maxPayload: MAX_PAYLOAD_BYTES,
   });
   const rooms = createWsRooms();
+  const connectionsByIp = new Map();
+  const trustedProxyMatcher = createTrustedProxyMatcher(trustedProxyIps);
 
+  let totalConnections = 0;
   let attachedServer = null;
   let heartbeatTimer = null;
   let closing = false;
   let closePromise = null;
+
+  function reserveConnection(clientIp) {
+    if (totalConnections >= maxTotalConnections) {
+      return { ok: false, status: 503, message: 'Server connection limit reached' };
+    }
+    const ipCount = connectionsByIp.get(clientIp) || 0;
+    if (ipCount >= maxConnectionsPerIp) {
+      return { ok: false, status: 429, message: 'Too many connections from this IP' };
+    }
+
+    let released = false;
+    totalConnections += 1;
+    connectionsByIp.set(clientIp, ipCount + 1);
+
+    const release = () => {
+      if (released) {
+        return;
+      }
+      released = true;
+      totalConnections = Math.max(0, totalConnections - 1);
+      const current = connectionsByIp.get(clientIp) || 0;
+      if (current <= 1) {
+        connectionsByIp.delete(clientIp);
+      } else {
+        connectionsByIp.set(clientIp, current - 1);
+      }
+    };
+
+    return { ok: true, release };
+  }
 
   function cleanupClient(client) {
     if (client.closed) {
@@ -86,11 +168,28 @@ export function createWebSocketHub({
     client.closed = true;
     client.buffer = [];
     rooms.removeClient(client.matchId, client);
+    if (typeof client.releaseConnection === 'function') {
+      client.releaseConnection();
+    }
   }
 
   function sendJson(client, message) {
     const { ws } = client;
     if (client.closed || ws.readyState !== WebSocket.OPEN) {
+      return;
+    }
+    const bufferedAmount = Number(ws.bufferedAmount || 0);
+    if (bufferedAmount > maxBufferedBytes) {
+      cleanupClient(client);
+      try {
+        ws.close(WS_CLOSE_TRY_AGAIN_LATER, 'Client backpressure limit exceeded');
+      } catch {
+        try {
+          ws.terminate();
+        } catch {
+          // Already closed.
+        }
+      }
       return;
     }
     try {
@@ -197,7 +296,7 @@ export function createWebSocketHub({
     }
   }
 
-  async function handleConnection(ws, _req, { matchId, since }) {
+  async function handleConnection(ws, _req, { matchId, since, releaseConnection }) {
     const client = {
       ws,
       matchId,
@@ -206,6 +305,7 @@ export function createWebSocketHub({
       lastSentSeq: since,
       isAlive: true,
       closed: false,
+      releaseConnection,
     };
 
     // CRITICAL: Subscribe to the room BEFORE querying missed balls so no live
@@ -288,6 +388,9 @@ export function createWebSocketHub({
   wss.on('connection', (ws, req, context) => {
     handleConnection(ws, req, context).catch((err) => {
       logger.error(`[ws] Connection error: ${getSafeErrorTag(err)}`);
+      if (typeof context?.releaseConnection === 'function') {
+        context.releaseConnection();
+      }
       try {
         ws.close(1011, 'Internal error');
       } catch {
@@ -313,9 +416,40 @@ export function createWebSocketHub({
       return;
     }
 
+    const clientIp = resolveUpgradeClientIp(req, {
+      trustProxy,
+      trustedProxyMatcher,
+    });
+    const reservation = reserveConnection(clientIp);
+    if (!reservation.ok) {
+      rejectUpgrade(socket, reservation.status, reservation.message);
+      return;
+    }
+
+    let handedOff = false;
+    const detachCloseListener = () => {
+      if (typeof socket.off === 'function') {
+        socket.off('close', releaseIfNotHandedOff);
+      } else if (typeof socket.removeListener === 'function') {
+        socket.removeListener('close', releaseIfNotHandedOff);
+      }
+    };
+    const releaseIfNotHandedOff = () => {
+      if (!handedOff) {
+        detachCloseListener();
+        reservation.release();
+      }
+    };
+
+    // Guard against TCP aborts during getMatch() or mid-WebSocket handshake.
+    if (typeof socket.once === 'function') {
+      socket.once('close', releaseIfNotHandedOff);
+    }
+
     try {
       await matchService.getMatch(parsed.matchId);
     } catch (err) {
+      releaseIfNotHandedOff();
       if (err?.statusCode === 404) {
         rejectUpgrade(socket, 404, 'Match not found');
         return;
@@ -330,13 +464,39 @@ export function createWebSocketHub({
     }
 
     if (closing || socket.destroyed) {
-      socket.destroy();
+      releaseIfNotHandedOff();
+      if (!socket.destroyed) {
+        socket.destroy();
+      }
       return;
     }
 
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      wss.emit('connection', ws, req, parsed);
-    });
+    try {
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        if (closing || socket.destroyed) {
+          releaseIfNotHandedOff();
+          try {
+            ws.terminate();
+          } catch {
+            // Already closed.
+          }
+          return;
+        }
+        handedOff = true;
+        detachCloseListener();
+        wss.emit('connection', ws, req, {
+          ...parsed,
+          clientIp,
+          releaseConnection: reservation.release,
+        });
+      });
+    } catch (err) {
+      releaseIfNotHandedOff();
+      logger.error(`[ws] Upgrade failed for match ${parsed.matchId}: ${getSafeErrorTag(err)}`);
+      if (!socket.destroyed) {
+        socket.destroy();
+      }
+    }
   }
 
   function runHeartbeatTick() {
@@ -439,6 +599,8 @@ export function createWebSocketHub({
     close,
     getRoomCount: () => rooms.getRoomCount(),
     getClientCount: (matchId) => rooms.getClientCount(matchId),
+    getTotalConnections: () => totalConnections,
+    getIpConnectionCount: (ip) => connectionsByIp.get(normalizeIp(ip)) || 0,
     _wss: wss,
   };
 }

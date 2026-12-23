@@ -156,6 +156,8 @@ export function createLiveEngine({
  * 4. Close PostgreSQL pool.
  * Defaults to setting process.exitCode rather than forcing process.exit().
  */
+export const DEFAULT_FATAL_SHUTDOWN_TIMEOUT_MS = 10_000;
+
 export function createGracefulShutdown({
   server,
   simulator = null,
@@ -165,11 +167,69 @@ export function createGracefulShutdown({
   exitFn = (code) => {
     process.exitCode = code;
   },
+  forceExitFn = (code) => {
+    process.exit(code);
+  },
+  fatalTimeoutMs = DEFAULT_FATAL_SHUTDOWN_TIMEOUT_MS,
   logger = console,
 } = {}) {
   let shutdownPromise = null;
+  let exitCode = 0;
+  let failsafeTimer = null;
+  let serverClosePromise = null;
 
-  return function shutdown(signal) {
+  function startServerClose({ forceAllConnections = false } = {}) {
+    if (!server || typeof server.close !== 'function' || !server.listening) {
+      return serverClosePromise;
+    }
+    if (!serverClosePromise) {
+      serverClosePromise = new Promise((resolve) => {
+        server.close((err) => resolve(err || null));
+      });
+    }
+    if (forceAllConnections && typeof server.closeAllConnections === 'function') {
+      server.closeAllConnections();
+    } else if (typeof server.closeIdleConnections === 'function') {
+      server.closeIdleConnections();
+    }
+    return serverClosePromise;
+  }
+
+  function armFailsafeTimer() {
+    if (failsafeTimer !== null || !Number.isInteger(fatalTimeoutMs) || fatalTimeoutMs < 1) {
+      return;
+    }
+    failsafeTimer = setTimeout(() => {
+      failsafeTimer = null;
+      try {
+        logger.error('[shutdown] Fatal shutdown timed out; forcing exit with code 1.');
+      } catch {
+        // Ignore logger errors during forced exit.
+      }
+      forceExitFn(1);
+    }, fatalTimeoutMs);
+    failsafeTimer.unref?.();
+  }
+
+  function clearFailsafeTimer() {
+    if (failsafeTimer !== null) {
+      clearTimeout(failsafeTimer);
+      failsafeTimer = null;
+    }
+  }
+
+  return function shutdown(signal, { exitCode: requestedExitCode = 0, fatal = false } = {}) {
+    if (requestedExitCode !== 0 && exitCode === 0) {
+      exitCode = requestedExitCode;
+    }
+
+    if (fatal) {
+      exitCode = 1;
+      // Stop accepting new HTTP requests and drop active connections immediately on fatal failure.
+      startServerClose({ forceAllConnections: true });
+      armFailsafeTimer();
+    }
+
     if (shutdownPromise) {
       logger.log(`[shutdown] Shutdown already in progress; ignoring duplicate ${signal}.`);
       return shutdownPromise;
@@ -178,55 +238,51 @@ export function createGracefulShutdown({
     logger.log(`[shutdown] Received ${signal}; stopping simulator, HTTP server, and PostgreSQL pool...`);
 
     shutdownPromise = (async () => {
-      let exitCode = 0;
-
-      if (liveEngine && typeof liveEngine.stop === 'function') {
-        try {
-          await liveEngine.stop();
-        } catch (err) {
-          exitCode = 1;
-          logger.error(`[shutdown] Error stopping live engine: ${getSafeErrorTag(err)}`);
-        }
-      } else if (simulator) {
-        try {
-          await simulator.stopAll();
-        } catch (err) {
-          exitCode = 1;
-          logger.error(`[shutdown] Error stopping simulator: ${getSafeErrorTag(err)}`);
-        }
-      }
-
-      if (wsHub && typeof wsHub.close === 'function') {
-        try {
-          await wsHub.close();
-        } catch (err) {
-          exitCode = 1;
-          logger.error(`[shutdown] Error closing WebSocket hub: ${getSafeErrorTag(err)}`);
-        }
-      }
-
-      if (server && typeof server.close === 'function' && server.listening) {
-        try {
-          const closePromise = new Promise((resolve, reject) => {
-            server.close((err) => (err ? reject(err) : resolve()));
-          });
-          if (typeof server.closeIdleConnections === 'function') {
-            server.closeIdleConnections();
+      try {
+        if (liveEngine && typeof liveEngine.stop === 'function') {
+          try {
+            await liveEngine.stop();
+          } catch (err) {
+            exitCode = 1;
+            logger.error(`[shutdown] Error stopping live engine: ${getSafeErrorTag(err)}`);
           }
-          await closePromise;
-        } catch (err) {
-          exitCode = 1;
-          logger.error(`[shutdown] Error closing HTTP server: ${getSafeErrorTag(err)}`);
+        } else if (simulator) {
+          try {
+            await simulator.stopAll();
+          } catch (err) {
+            exitCode = 1;
+            logger.error(`[shutdown] Error stopping simulator: ${getSafeErrorTag(err)}`);
+          }
         }
-      }
 
-      if (typeof closePoolFn === 'function') {
-        try {
-          await closePoolFn();
-        } catch (err) {
-          exitCode = 1;
-          logger.error(`[shutdown] Error closing PostgreSQL pool: ${getSafeErrorTag(err)}`);
+        if (wsHub && typeof wsHub.close === 'function') {
+          try {
+            await wsHub.close();
+          } catch (err) {
+            exitCode = 1;
+            logger.error(`[shutdown] Error closing WebSocket hub: ${getSafeErrorTag(err)}`);
+          }
         }
+
+        const pendingServerClose = startServerClose({ forceAllConnections: fatal });
+        if (pendingServerClose) {
+          const serverCloseErr = await pendingServerClose;
+          if (serverCloseErr) {
+            exitCode = 1;
+            logger.error(`[shutdown] Error closing HTTP server: ${getSafeErrorTag(serverCloseErr)}`);
+          }
+        }
+
+        if (typeof closePoolFn === 'function') {
+          try {
+            await closePoolFn();
+          } catch (err) {
+            exitCode = 1;
+            logger.error(`[shutdown] Error closing PostgreSQL pool: ${getSafeErrorTag(err)}`);
+          }
+        }
+      } finally {
+        clearFailsafeTimer();
       }
 
       exitFn(exitCode);
@@ -234,5 +290,62 @@ export function createGracefulShutdown({
     })();
 
     return shutdownPromise;
+  };
+}
+
+/**
+ * Attaches safe process-level handlers for unhandledRejection and uncaughtException.
+ * Logs only safe error tags (never raw messages/stacks that might leak secrets),
+ * marks exitCode=1, and triggers the existing idempotent graceful shutdown once.
+ */
+export function registerFatalHandlers({
+  onFatal,
+  logger = console,
+  proc = process,
+} = {}) {
+  if (typeof onFatal !== 'function') {
+    throw new TypeError('onFatal callback is required');
+  }
+
+  function handleFatal(eventName, err) {
+    try {
+      logger?.error?.(`[fatal] ${eventName}: ${getSafeErrorTag(err)}`);
+    } catch {
+      // Never throw while reporting a fatal error.
+    }
+    try {
+      proc.exitCode = 1;
+    } catch {
+      // Ignore readonly exitCode in synthetic mocks.
+    }
+    try {
+      const result = onFatal(eventName, err);
+      if (result && typeof result.catch === 'function') {
+        result.catch((shutdownErr) => {
+          try {
+            logger?.error?.(`[fatal] Shutdown failed after ${eventName}: ${getSafeErrorTag(shutdownErr)}`);
+          } catch {
+            // Ignore logger failure during fatal exit.
+          }
+        });
+      }
+    } catch (shutdownErr) {
+      try {
+        logger?.error?.(`[fatal] Shutdown threw after ${eventName}: ${getSafeErrorTag(shutdownErr)}`);
+      } catch {
+        // Ignore logger failure during fatal exit.
+      }
+    }
+  }
+
+  const onUnhandledRejection = (reason) => handleFatal('UNHANDLED_REJECTION', reason);
+  const onUncaughtException = (err) => handleFatal('UNCAUGHT_EXCEPTION', err);
+
+  proc.on('unhandledRejection', onUnhandledRejection);
+  proc.on('uncaughtException', onUncaughtException);
+
+  return function unregister() {
+    proc.off?.('unhandledRejection', onUnhandledRejection);
+    proc.off?.('uncaughtException', onUncaughtException);
   };
 }

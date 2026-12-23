@@ -5,6 +5,7 @@ import { notFoundHandler } from './middleware/notFound.js';
 import { createErrorHandler } from './middleware/errorHandler.js';
 import { createAuthRouter } from './routes/authRoutes.js';
 import { createMatchRouter } from './routes/matchRoutes.js';
+import { createExpressTrustProxy } from './utils/proxyTrust.js';
 
 /**
  * Creates the Express application without binding a network port.
@@ -27,7 +28,13 @@ export function createApp({
   const app = express();
 
   app.disable('x-powered-by');
-  app.set('trust proxy', env?.trustProxy ?? false);
+  app.set(
+    'trust proxy',
+    createExpressTrustProxy({
+      trustProxy: env?.trustProxy ?? false,
+      trustedProxyIps: env?.trustedProxyIps ?? [],
+    })
+  );
   app.use(helmet());
 
   app.use(
@@ -42,7 +49,7 @@ export function createApp({
     })
   );
 
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '100kb' }));
 
   app.get('/api/health', (_req, res) => {
     res.status(200).json({ status: 'ok' });

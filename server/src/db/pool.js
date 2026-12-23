@@ -4,21 +4,32 @@ const { Pool } = pg;
 
 let pool = null;
 
-export function createPool(databaseUrl) {
+export function createPool(databaseUrl, { logger = console } = {}) {
   if (!databaseUrl) {
     throw new Error('DATABASE_URL is required to create a PostgreSQL pool');
   }
-  return new Pool({
+  const created = new Pool({
     connectionString: databaseUrl,
     max: 10,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 5_000,
   });
+
+  created.on('error', (err) => {
+    const code = err?.code || err?.name || 'DB_POOL_ERROR';
+    try {
+      logger?.error?.(`[db] Unexpected idle client error code=${code}`);
+    } catch {
+      // Never throw inside an EventEmitter error listener.
+    }
+  });
+
+  return created;
 }
 
-export function initPool(databaseUrl) {
+export function initPool(databaseUrl, options) {
   if (!pool && databaseUrl) {
-    pool = createPool(databaseUrl);
+    pool = createPool(databaseUrl, options);
   }
   return pool;
 }

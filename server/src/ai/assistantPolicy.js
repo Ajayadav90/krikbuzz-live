@@ -26,15 +26,15 @@ GROUNDING RULES:
  * cannot break out of the data delimiter.
  */
 export function wrapUntrustedQuestion(question) {
-  const safeQuestion = String(question ?? '').replace(/<\/USER_QUESTION>/gi, '<\\/USER_QUESTION>');
+  const safeQuestion = String(question ?? '').replace(/<\/USER_QUESTION\s*>/gi, '<\\/USER_QUESTION>');
   return `<USER_QUESTION>\n${safeQuestion}\n</USER_QUESTION>`;
 }
 
 /**
- * Neutralizes closing MATCH_DATA tags case-insensitively inside serialized match JSON.
+ * Neutralizes closing MATCH_DATA tags case-insensitively (including whitespace before '>').
  */
 export function wrapMatchData(context) {
-  const serialized = JSON.stringify(context ?? {}).replace(/<\/MATCH_DATA>/gi, '<\\/MATCH_DATA>');
+  const serialized = JSON.stringify(context ?? {}).replace(/<\/MATCH_DATA\s*>/gi, '<\\/MATCH_DATA>');
   return `<MATCH_DATA>\n${serialized}\n</MATCH_DATA>`;
 }
 

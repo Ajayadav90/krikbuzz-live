@@ -71,4 +71,52 @@ describe('parseEnv', () => {
       );
     }
   });
+
+  it('validates WS_MAX_CONNECTIONS and WS_MAX_CONNECTIONS_PER_IP defaults and bounds', () => {
+    const defaults = parseEnv({});
+    assert.equal(defaults.wsMaxConnections, 500);
+    assert.equal(defaults.wsMaxConnectionsPerIp, 10);
+
+    const custom = parseEnv({
+      WS_MAX_CONNECTIONS: '250',
+      WS_MAX_CONNECTIONS_PER_IP: '5',
+    });
+    assert.equal(custom.wsMaxConnections, 250);
+    assert.equal(custom.wsMaxConnectionsPerIp, 5);
+
+    for (const bad of [
+      { WS_MAX_CONNECTIONS: '0' },
+      { WS_MAX_CONNECTIONS: '-5' },
+      { WS_MAX_CONNECTIONS_PER_IP: '0' },
+      { WS_MAX_CONNECTIONS_PER_IP: 'abc' },
+    ]) {
+      assert.throws(() => parseEnv(bad), /Invalid environment configuration/);
+    }
+  });
+
+  it('validates TRUSTED_PROXY_IPS strictly (exact IPv4/IPv6, CIDR, IPv4-mapped IPv6, rejects invalid/hostnames)', () => {
+    assert.deepEqual(parseEnv({}).trustedProxyIps, []);
+    assert.deepEqual(
+      parseEnv({ TRUSTED_PROXY_IPS: ' 10.0.0.1 , 192.168.1.0/24 , ::ffff:127.0.0.1 , 2001:0db8::1 ' }).trustedProxyIps,
+      ['10.0.0.1', '192.168.1.0/24', '127.0.0.1', '2001:db8::1']
+    );
+
+    for (const bad of [
+      'proxy.example.com',
+      '*',
+      '10.0.0.1/33',
+      '10.0.0.1/-1',
+      '2001:db8::/129',
+      '999.0.0.1',
+      '10.0.0.1/abc',
+      '10.0.0.1/8/16',
+      'fc-not-an-ip',
+    ]) {
+      assert.throws(
+        () => parseEnv({ TRUSTED_PROXY_IPS: bad }),
+        /Invalid environment configuration/,
+        `Expected TRUSTED_PROXY_IPS=${bad} to fail`
+      );
+    }
+  });
 });

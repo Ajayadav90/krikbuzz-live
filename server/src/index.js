@@ -6,6 +6,7 @@ import { createAuthService } from './services/authService.js';
 import { createPredictionService } from './services/predictionService.js';
 import { createChatService } from './services/chatService.js';
 import { createAiAssistantService } from './services/aiAssistantService.js';
+import { createInningsSummaryService } from './services/inningsSummaryService.js';
 import { createModerationProvider } from './ai/moderationProvider.js';
 import { createAssistantProvider } from './ai/assistantProvider.js';
 import { createOverSettlementHandler } from './services/overSettlementHandler.js';
@@ -24,6 +25,7 @@ let authService;
 let predictionService;
 let chatService;
 let aiAssistantService;
+let inningsSummaryService;
 let liveEngine = null;
 let wsHub = null;
 let handleOverSettlement = null;
@@ -66,6 +68,11 @@ if (env.databaseUrl) {
     assistantProvider,
     logger: console,
   });
+  inningsSummaryService = createInningsSummaryService({
+    matchService: liveEngine.matchService,
+    summaryProvider: assistantProvider,
+    logger: console,
+  });
   chatService = createChatService({
     db: pool,
     matchQueries: liveEngine.matchQueries,
@@ -98,6 +105,7 @@ const app = createApp({
   predictionService,
   chatService,
   aiAssistantService,
+  inningsSummaryService,
 });
 
 // Using an explicit http.Server allows ws.WebSocketServer (noServer) to share this port.

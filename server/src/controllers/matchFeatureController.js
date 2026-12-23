@@ -3,6 +3,7 @@ import {
   chatHistoryQuerySchema,
   createChatMessageSchema,
   createPredictionSchema,
+  inningsSummaryQuerySchema,
   matchIdParamSchema,
 } from '../validators/matchFeatureSchemas.js';
 
@@ -14,6 +15,7 @@ export function createMatchFeatureController({
   predictionService = null,
   chatService = null,
   aiAssistantService = null,
+  inningsSummaryService = null,
 } = {}) {
   if (
     predictionService !== null &&
@@ -30,6 +32,12 @@ export function createMatchFeatureController({
     typeof aiAssistantService.askQuestion !== 'function'
   ) {
     throw new TypeError('aiAssistantService with an askQuestion method is required');
+  }
+  if (
+    inningsSummaryService !== null &&
+    typeof inningsSummaryService.getInningsSummary !== 'function'
+  ) {
+    throw new TypeError('inningsSummaryService with a getInningsSummary method is required');
   }
 
   async function submitPrediction(req, res) {
@@ -113,6 +121,17 @@ export function createMatchFeatureController({
     }
   }
 
+  async function getInningsSummary(req, res) {
+    const matchId = matchIdParamSchema.parse(req.params?.id);
+    const query = inningsSummaryQuerySchema.parse(req.query ?? {});
+    const summary = await inningsSummaryService.getInningsSummary({
+      matchId,
+      innings: query.innings,
+    });
+
+    return res.status(200).json({ innings: query.innings, summary });
+  }
+
   return {
     submitPrediction,
     getMyPredictions,
@@ -120,5 +139,6 @@ export function createMatchFeatureController({
     postChatMessage,
     getChatMessages,
     askAssistant,
+    getInningsSummary,
   };
 }

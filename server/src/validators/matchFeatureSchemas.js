@@ -80,3 +80,17 @@ export const askQuestionSchema = z.strictObject({
       error: `Question must be at most ${MAX_ASK_QUESTION_LENGTH} characters`,
     }),
 });
+
+/**
+ * Validates optional ?innings= query parameter for innings summaries.
+ * Must be exactly '1' or '2'; defaults to 1 when omitted.
+ */
+export const inningsSummaryQuerySchema = z.object({
+  innings: z
+    .union([z.literal('1'), z.literal('2')], {
+      error: 'innings must be 1 or 2',
+    })
+    .transform((val) => Number(val))
+    .optional()
+    .default(1),
+});

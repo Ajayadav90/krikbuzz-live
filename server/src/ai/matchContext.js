@@ -1,6 +1,7 @@
 import { ALL_EVENT_TYPES, computeScore } from '../domain/cricketRules.js';
 
 export const RECENT_BALLS_LIMIT = 24;
+export const RECENT_OVERS_LIMIT = 50;
 
 function createEmptyEventCounts() {
   const counts = {};
@@ -108,6 +109,48 @@ function deriveNotableOvers(overTotals) {
   };
 }
 
+function deriveWicketClusters(overTotals) {
+  const clusters = [];
+  for (const over of overTotals) {
+    if (over.wickets >= 2) {
+      clusters.push({
+        innings: over.innings,
+        over_number: over.over_number,
+        wickets: over.wickets,
+        total_runs: over.total_runs,
+      });
+    }
+  }
+  return clusters;
+}
+
+function deriveInningsStatus({ matchStatus, inningsNumber, inningsSummary, otherInningsSummary }) {
+  if (inningsSummary.total_deliveries === 0) {
+    return 'not_started';
+  }
+  if (
+    inningsSummary.wickets >= 10 ||
+    matchStatus === 'completed' ||
+    (inningsNumber === 1 && (otherInningsSummary?.total_deliveries ?? 0) > 0)
+  ) {
+    return 'completed';
+  }
+  if (matchStatus === 'abandoned') {
+    return 'abandoned';
+  }
+  return 'in_progress';
+}
+
+function countEvents(balls) {
+  const eventCounts = createEmptyEventCounts();
+  for (const ball of balls) {
+    if (Object.hasOwn(eventCounts, ball.event_type)) {
+      eventCounts[ball.event_type] += 1;
+    }
+  }
+  return eventCounts;
+}
+
 function sortBallsBySeq(balls) {
   return [...balls].sort((a, b) => a.seq - b.seq);
 }
@@ -116,19 +159,23 @@ function sortBallsBySeq(balls) {
  * Builds a deterministic, compact, JSON-serializable match context from
  * matchService.getMatchState() suitable for grounded AI prompts.
  *
- * - Computes exact event_counts across the complete persisted ball history.
+ * - Computes exact event_counts and notable_overs across the complete persisted history.
+ * - Includes only the latest `recentOversLimit` over summaries (default 50).
  * - Includes only the latest `recentBallsLimit` deliveries (default 24).
  * - Never includes the full `ordered_balls` array.
  */
 export function buildMatchContext(
   matchState,
-  { recentBallsLimit = RECENT_BALLS_LIMIT } = {}
+  { recentBallsLimit = RECENT_BALLS_LIMIT, recentOversLimit = RECENT_OVERS_LIMIT } = {}
 ) {
   if (!matchState || typeof matchState !== 'object' || !matchState.match) {
     throw new TypeError('matchState with match metadata is required');
   }
   if (!Number.isInteger(recentBallsLimit) || recentBallsLimit < 0) {
     throw new TypeError('recentBallsLimit must be a non-negative integer');
+  }
+  if (!Number.isInteger(recentOversLimit) || recentOversLimit < 0) {
+    throw new TypeError('recentOversLimit must be a non-negative integer');
   }
 
   const { match } = matchState;
@@ -140,17 +187,14 @@ export function buildMatchContext(
 
   const orderedBalls = sortBallsBySeq(rawBalls);
   const score = matchState.score ?? computeScore(orderedBalls);
+  const eventCounts = countEvents(orderedBalls);
 
-  const eventCounts = createEmptyEventCounts();
-  for (const ball of orderedBalls) {
-    if (Object.hasOwn(eventCounts, ball.event_type)) {
-      eventCounts[ball.event_type] += 1;
-    }
-  }
-
-  const overTotals = [...(score.over_totals ?? [])]
+  const allOverTotals = [...(score.over_totals ?? [])]
     .sort(compareOverChronologically)
     .map(projectCompactOver);
+
+  const boundedOverTotals =
+    recentOversLimit === 0 ? [] : allOverTotals.slice(-recentOversLimit);
 
   const recentBalls =
     recentBallsLimit === 0
@@ -181,9 +225,91 @@ export function buildMatchContext(
       1: projectCompactInnings(score.innings[1]),
       2: projectCompactInnings(score.innings[2]),
     },
-    over_totals: overTotals,
+    over_totals: boundedOverTotals,
     event_counts: eventCounts,
-    notable_overs: deriveNotableOvers(overTotals),
+    notable_overs: deriveNotableOvers(allOverTotals),
     recent_balls: recentBalls,
+  };
+}
+
+/**
+ * Builds a compact, strictly innings-scoped context from matchService.getMatchState()
+ * for grounded AI innings summaries.
+ *
+ * - Keeps exact full-innings aggregates, event_counts, and notable_overs.
+ * - Includes only the latest `recentOversLimit` over summaries (default 50).
+ * - Includes only the latest `recentBallsLimit` deliveries (default 24).
+ * - Never includes the full `ordered_balls` array.
+ */
+export function buildInningsSummaryContext(
+  matchState,
+  inningsNumber,
+  { recentBallsLimit = RECENT_BALLS_LIMIT, recentOversLimit = RECENT_OVERS_LIMIT } = {}
+) {
+  if (!matchState || typeof matchState !== 'object' || !matchState.match) {
+    throw new TypeError('matchState with match metadata is required');
+  }
+  if (inningsNumber !== 1 && inningsNumber !== 2) {
+    throw new TypeError('inningsNumber must be 1 or 2');
+  }
+  if (!Number.isInteger(recentBallsLimit) || recentBallsLimit < 0) {
+    throw new TypeError('recentBallsLimit must be a non-negative integer');
+  }
+  if (!Number.isInteger(recentOversLimit) || recentOversLimit < 0) {
+    throw new TypeError('recentOversLimit must be a non-negative integer');
+  }
+
+  const { match } = matchState;
+  const rawBalls = Array.isArray(matchState.balls)
+    ? matchState.balls
+    : Array.isArray(matchState.score?.ordered_balls)
+      ? matchState.score.ordered_balls
+      : [];
+
+  const orderedBalls = sortBallsBySeq(rawBalls);
+  const score = matchState.score ?? computeScore(orderedBalls);
+  const inningsBalls = orderedBalls.filter((ball) => ball.innings === inningsNumber);
+  const inningsSummary = score.innings[inningsNumber];
+  const otherInningsSummary = score.innings[inningsNumber === 1 ? 2 : 1];
+
+  const allInningsOvers = [...(score.over_totals ?? [])]
+    .filter((over) => over.innings === inningsNumber)
+    .sort(compareOverChronologically)
+    .map(projectCompactOver);
+
+  const boundedOvers =
+    recentOversLimit === 0 ? [] : allInningsOvers.slice(-recentOversLimit);
+
+  const recentBalls =
+    recentBallsLimit === 0
+      ? []
+      : inningsBalls.slice(-recentBallsLimit).map(projectCompactBall);
+
+  const notableOvers = deriveNotableOvers(allInningsOvers);
+  const inningsStatus = deriveInningsStatus({
+    matchStatus: match.status,
+    inningsNumber,
+    inningsSummary,
+    otherInningsSummary,
+  });
+
+  return {
+    match: {
+      id: match.id,
+      title: match.title,
+      status: match.status,
+    },
+    innings_status: inningsStatus,
+    innings: projectCompactInnings(inningsSummary),
+    event_counts: countEvents(inningsBalls),
+    notable_overs: {
+      ...notableOvers,
+      wicket_clusters: deriveWicketClusters(allInningsOvers),
+    },
+    total_overs_recorded: allInningsOvers.length,
+    overs_truncated: allInningsOvers.length > boundedOvers.length,
+    over_totals: boundedOvers,
+    recent_balls: recentBalls,
+    last_seq: inningsBalls.length > 0 ? inningsBalls[inningsBalls.length - 1].seq : 0,
   };
 }

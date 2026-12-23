@@ -10,11 +10,13 @@ import { createMatchFeatureController } from '../controllers/matchFeatureControl
  * - POST /:id/chat             (authenticated, when chatService is wired)
  * - GET  /:id/chat             (public, when chatService is wired)
  * - POST /:id/ask              (public, when aiAssistantService is wired)
+ * - GET  /:id/summary          (public, when inningsSummaryService is wired)
  */
 export function createMatchRouter({
   predictionService = null,
   chatService = null,
   aiAssistantService = null,
+  inningsSummaryService = null,
   jwtConfig,
   requireAuth,
 } = {}) {
@@ -23,6 +25,7 @@ export function createMatchRouter({
     predictionService,
     chatService,
     aiAssistantService,
+    inningsSummaryService,
   });
 
   const needsAuth = Boolean(predictionService || chatService);
@@ -41,6 +44,10 @@ export function createMatchRouter({
 
   if (aiAssistantService) {
     router.post('/:id/ask', controller.askAssistant);
+  }
+
+  if (inningsSummaryService) {
+    router.get('/:id/summary', controller.getInningsSummary);
   }
 
   return router;

@@ -1,4 +1,5 @@
 import { normalizeAnswerText } from './assistantPolicy.js';
+import { buildNotStartedSummary } from './inningsSummaryPolicy.js';
 
 const UNAVAILABLE_DETAIL_PATTERN =
   /\b(player|batsman|batter|bowler|captain|umpire|team|squad|venue|stadium|pitch|toss|weather|speed|mph|km\/h|kph|injury)\b/i;
@@ -64,8 +65,61 @@ export function createMockAssistantProvider() {
     return normalizeAnswerText(rawAnswer);
   }
 
+  async function summarizeInnings({ context } = {}) {
+    const innings = context?.innings;
+    if (!innings || innings.total_deliveries === 0) {
+      return buildNotStartedSummary(context);
+    }
+
+    const match = context?.match ?? { title: 'this match', status: 'unknown' };
+    const statusLabel =
+      context.innings_status === 'completed'
+        ? 'completed'
+        : context.innings_status === 'abandoned'
+          ? 'abandoned'
+          : 'in progress';
+
+    const counts = context?.event_counts ?? {};
+    const notable = context?.notable_overs ?? {};
+    const parts = [
+      `Innings ${innings.innings} of ${match.title} is ${statusLabel} at ${innings.total_runs}/${innings.wickets} in ${innings.overs} overs (run rate ${innings.run_rate}, ${innings.runs} bat runs, ${innings.extras} extras).`,
+    ];
+
+    const boundaries = [];
+    if ((counts.FOUR ?? 0) > 0) boundaries.push(`${counts.FOUR} four${counts.FOUR === 1 ? '' : 's'}`);
+    if ((counts.SIX ?? 0) > 0) boundaries.push(`${counts.SIX} six${counts.SIX === 1 ? '' : 'es'}`);
+    if (boundaries.length > 0) {
+      parts.push(`Boundary count stands at ${boundaries.join(' and ')}.`);
+    }
+
+    if (notable.highest_scoring_over) {
+      parts.push(
+        `The highest-scoring over is over ${notable.highest_scoring_over.over_number} (${notable.highest_scoring_over.total_runs} runs).`
+      );
+    }
+    if (notable.lowest_scoring_completed_over) {
+      parts.push(
+        `The lowest-scoring completed over is over ${notable.lowest_scoring_completed_over.over_number} (${notable.lowest_scoring_completed_over.total_runs} runs).`
+      );
+    }
+
+    const clusters = notable.wicket_clusters ?? [];
+    if (clusters.length > 0) {
+      const clusterDesc = clusters
+        .map((c) => `over ${c.over_number} (${c.wickets} wickets)`)
+        .join(', ');
+      parts.push(`Notable wicket clusters occurred in ${clusterDesc}.`);
+    } else if (innings.wickets > 0 && (notable.wicket_overs?.length ?? 0) > 0) {
+      const overs = notable.wicket_overs.map((o) => o.over_number).join(', ');
+      parts.push(`Wickets fell in over${notable.wicket_overs.length === 1 ? '' : 's'} ${overs}.`);
+    }
+
+    return normalizeAnswerText(parts.join(' '));
+  }
+
   return {
     providerName: 'mock',
     answerQuestion,
+    summarizeInnings,
   };
 }

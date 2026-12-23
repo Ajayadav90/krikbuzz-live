@@ -9,6 +9,12 @@ import {
   buildAssistantUserPrompt,
   normalizeAnswerText,
 } from './assistantPolicy.js';
+import {
+  DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS,
+  DEFAULT_SUMMARY_TEMPERATURE,
+  INNINGS_SUMMARY_SYSTEM_INSTRUCTION,
+  buildInningsSummaryPrompt,
+} from './inningsSummaryPolicy.js';
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 
@@ -68,25 +74,31 @@ export function createGeminiAssistantProvider({
   const trimmedModel = model.trim();
   const endpointUrl = `${GEMINI_API_BASE}/${encodeURIComponent(trimmedModel)}:generateContent`;
 
-  async function answerQuestion({ context, question } = {}) {
+  async function generateText({
+    logPrefix,
+    systemInstruction,
+    userPrompt,
+    temperature,
+    maxOutputTokens,
+  }) {
     if (!trimmedKey) {
-      logger.error('[assistant] Gemini provider unavailable code=MISSING_API_KEY');
+      logger.error(`[${logPrefix}] Gemini provider unavailable code=MISSING_API_KEY`);
       throw createUnavailableError();
     }
 
     const requestBody = {
       systemInstruction: {
-        parts: [{ text: ASSISTANT_SYSTEM_INSTRUCTION }],
+        parts: [{ text: systemInstruction }],
       },
       contents: [
         {
           role: 'user',
-          parts: [{ text: buildAssistantUserPrompt({ context, question }) }],
+          parts: [{ text: userPrompt }],
         },
       ],
       generationConfig: {
-        temperature: DEFAULT_ASSISTANT_TEMPERATURE,
-        maxOutputTokens: DEFAULT_ASSISTANT_MAX_OUTPUT_TOKENS,
+        temperature,
+        maxOutputTokens,
         thinkingConfig: {
           thinkingLevel: 'MINIMAL',
         },
@@ -98,51 +110,75 @@ export function createGeminiAssistantProvider({
       controller.abort();
     }, timeoutMs);
 
-    let response;
     try {
-      response = await fetchFn(endpointUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': trimmedKey,
-        },
-        body: JSON.stringify(requestBody),
-        signal: controller.signal,
-      });
-    } catch (err) {
-      const code = err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR';
-      logger.error(`[assistant] Gemini provider unavailable code=${code}`);
-      throw createUnavailableError();
+      let response;
+      try {
+        response = await fetchFn(endpointUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': trimmedKey,
+          },
+          body: JSON.stringify(requestBody),
+          signal: controller.signal,
+        });
+      } catch (err) {
+        const code = err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR';
+        logger.error(`[${logPrefix}] Gemini provider unavailable code=${code}`);
+        throw createUnavailableError();
+      }
+
+      if (!response || !response.ok) {
+        const status = Number.isInteger(response?.status) ? `HTTP_${response.status}` : 'HTTP_ERROR';
+        logger.error(`[${logPrefix}] Gemini provider unavailable code=${status}`);
+        throw createUnavailableError();
+      }
+
+      let envelope;
+      try {
+        envelope = await response.json();
+      } catch (err) {
+        const code = err?.name === 'AbortError' ? 'TIMEOUT' : 'INVALID_ENVELOPE_JSON';
+        logger.error(`[${logPrefix}] Gemini provider unavailable code=${code}`);
+        throw createUnavailableError();
+      }
+
+      const text = extractCandidateText(envelope);
+      if (!text) {
+        logger.error(`[${logPrefix}] Gemini provider unavailable code=EMPTY_CANDIDATE`);
+        throw createUnavailableError();
+      }
+
+      return text;
     } finally {
       clearTimeout(timer);
     }
+  }
 
-    if (!response || !response.ok) {
-      const status = Number.isInteger(response?.status) ? `HTTP_${response.status}` : 'HTTP_ERROR';
-      logger.error(`[assistant] Gemini provider unavailable code=${status}`);
-      throw createUnavailableError();
-    }
+  async function answerQuestion({ context, question } = {}) {
+    return generateText({
+      logPrefix: 'assistant',
+      systemInstruction: ASSISTANT_SYSTEM_INSTRUCTION,
+      userPrompt: buildAssistantUserPrompt({ context, question }),
+      temperature: DEFAULT_ASSISTANT_TEMPERATURE,
+      maxOutputTokens: DEFAULT_ASSISTANT_MAX_OUTPUT_TOKENS,
+    });
+  }
 
-    let envelope;
-    try {
-      envelope = await response.json();
-    } catch {
-      logger.error('[assistant] Gemini provider unavailable code=INVALID_ENVELOPE_JSON');
-      throw createUnavailableError();
-    }
-
-    const answer = extractCandidateText(envelope);
-    if (!answer) {
-      logger.error('[assistant] Gemini provider unavailable code=EMPTY_CANDIDATE');
-      throw createUnavailableError();
-    }
-
-    return answer;
+  async function summarizeInnings({ context } = {}) {
+    return generateText({
+      logPrefix: 'summary',
+      systemInstruction: INNINGS_SUMMARY_SYSTEM_INSTRUCTION,
+      userPrompt: buildInningsSummaryPrompt({ context }),
+      temperature: DEFAULT_SUMMARY_TEMPERATURE,
+      maxOutputTokens: DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS,
+    });
   }
 
   return {
     providerName: 'gemini',
     model: trimmedModel,
     answerQuestion,
+    summarizeInnings,
   };
 }

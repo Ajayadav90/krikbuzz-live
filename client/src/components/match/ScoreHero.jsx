@@ -4,6 +4,7 @@ import {
   formatRunRate,
   getEventMeta,
 } from '../../lib/formatters.js';
+import { getInningsViewModel } from '../../lib/matchState.js';
 
 const STATUS_BADGE_STYLES = Object.freeze({
   connected: 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300',
@@ -55,6 +56,7 @@ export default function ScoreHero({
   const dotClass = STATUS_DOT_STYLES[status] ?? STATUS_DOT_STYLES.connecting;
   const statusLabel = formatConnectionStatus(status);
   const currentOverBalls = getCurrentOverBalls(balls, score);
+  const viewModel = getInningsViewModel(score);
 
   return (
     <section
@@ -89,20 +91,55 @@ export default function ScoreHero({
         </span>
       </div>
 
-      {score ? (
+      {viewModel ? (
         <div className="mt-5 grid grid-cols-1 gap-4 border-t border-slate-800/90 pt-5 sm:grid-cols-12 sm:items-end">
           <div className="sm:col-span-5">
-            <p className="text-xs font-medium uppercase tracking-wider text-slate-400">
-              Innings {score.current_innings} Total
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-xs font-medium uppercase tracking-wider text-slate-400">
+                Innings {viewModel.currentInnings} Total
+              </p>
+              {viewModel.isInningsBreak && (
+                <span className="rounded-full border border-amber-500/45 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-200">
+                  Innings break
+                </span>
+              )}
+              {viewModel.isMatchComplete && (
+                <span className="rounded-full border border-emerald-500/45 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-200">
+                  Completed
+                </span>
+              )}
+            </div>
             <div className="mt-1 flex items-baseline gap-3">
               <span className="font-mono text-4xl font-extrabold tracking-tight text-white tabular-nums sm:text-5xl">
-                {score.total_runs}/{score.wickets}
+                {viewModel.activeScore.total_runs}/{viewModel.activeScore.wickets}
               </span>
               <span className="font-mono text-lg font-semibold text-slate-300 tabular-nums">
-                ({score.overs} ov)
+                ({viewModel.activeScore.overs} ov)
               </span>
             </div>
+            {viewModel.target !== null && (
+              <p className="mt-1.5 text-xs font-medium text-slate-300">
+                Target:{' '}
+                <span className="font-mono font-semibold text-emerald-300 tabular-nums">
+                  {viewModel.target}
+                </span>
+                {viewModel.currentInnings === 2 && !viewModel.isMatchComplete && (
+                  <span className="ml-2 text-slate-400">
+                    (need{' '}
+                    <span className="font-mono text-slate-200 tabular-nums">
+                      {Math.max(0, viewModel.target - viewModel.activeScore.total_runs)}
+                    </span>
+                    )
+                  </span>
+                )}
+                {viewModel.completionReason === 'target_reached' && (
+                  <span className="ml-2 text-emerald-300">Target reached</span>
+                )}
+                {viewModel.completionReason === 'all_out' && (
+                  <span className="ml-2 text-rose-300">All out</span>
+                )}
+              </p>
+            )}
           </div>
 
           <div className="grid grid-cols-3 gap-2.5 sm:col-span-7">
@@ -111,7 +148,7 @@ export default function ScoreHero({
                 Run Rate
               </p>
               <p className="mt-1 font-mono text-lg font-bold text-emerald-300 tabular-nums">
-                {formatRunRate(score.run_rate)}
+                {formatRunRate(viewModel.activeScore.run_rate)}
               </p>
             </div>
             <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
@@ -119,7 +156,9 @@ export default function ScoreHero({
                 Extras
               </p>
               <p className="mt-1 font-mono text-lg font-bold text-slate-100 tabular-nums">
-                {Number.isInteger(score.extras) ? score.extras : '—'}
+                {Number.isInteger(viewModel.activeScore.extras)
+                  ? viewModel.activeScore.extras
+                  : '—'}
               </p>
             </div>
             <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">

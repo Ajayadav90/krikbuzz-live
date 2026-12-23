@@ -53,11 +53,50 @@ function extractCurrentInningsWickets(score) {
     return 0;
   }
   const inningsNumber = score.current_innings ?? 1;
+  const inn1 = score.innings?.[1];
+  const inn2 = score.innings?.[2];
+  // Real computeScore() snapshot at innings break: innings 1 is all out and
+  // innings 2 has zero deliveries yet, so the next delivery starts innings 2 at 0 wickets.
+  if (
+    inningsNumber === 1 &&
+    Number.isInteger(inn1?.wickets) &&
+    inn1.wickets >= MAX_WICKETS &&
+    inn2 &&
+    inn2.total_deliveries === 0
+  ) {
+    return 0;
+  }
   const inningsWickets = score.innings?.[inningsNumber]?.wickets;
   if (Number.isInteger(inningsWickets) && inningsWickets >= 0) {
     return inningsWickets;
   }
   return Number.isInteger(score.wickets) && score.wickets >= 0 ? score.wickets : 0;
+}
+
+function isMatchTerminalStatus(status) {
+  return status === 'completed' || status === 'abandoned';
+}
+
+function isScoreCompleted(score) {
+  if (!score || typeof score !== 'object') {
+    return false;
+  }
+  const inn1 = score.innings?.[1];
+  const inn2 = score.innings?.[2];
+  if (!inn2 || !Number.isInteger(inn2.total_deliveries) || inn2.total_deliveries <= 0) {
+    return false;
+  }
+  if (Number.isInteger(inn2.wickets) && inn2.wickets >= MAX_WICKETS) {
+    return true;
+  }
+  if (
+    Number.isInteger(inn1?.total_runs) &&
+    Number.isInteger(inn2.total_runs) &&
+    inn2.total_runs >= inn1.total_runs + 1
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function buildDeliveryFields(eventType, rng) {
@@ -186,6 +225,13 @@ export function createBallSimulator({
           if (entry.stopping) {
             return;
           }
+          if (isMatchTerminalStatus(state?.match?.status) || isScoreCompleted(state?.score)) {
+            entry.stopping = true;
+            if (activeSimulators.get(entry.matchId) === entry) {
+              activeSimulators.delete(entry.matchId);
+            }
+            return;
+          }
           entry.lastWickets = extractCurrentInningsWickets(state?.score);
         }
 
@@ -193,11 +239,24 @@ export function createBallSimulator({
         const result = await matchService.recordBall(entry.matchId, delivery);
 
         if (result?.score) {
+          if (isScoreCompleted(result.score)) {
+            entry.stopping = true;
+            if (activeSimulators.get(entry.matchId) === entry) {
+              activeSimulators.delete(entry.matchId);
+            }
+            return;
+          }
           entry.lastWickets = extractCurrentInningsWickets(result.score);
         }
       } catch (err) {
         const code = err?.code || 'SIMULATOR_TICK_ERROR';
         logger.error(`[ballSimulator] Tick failed for match ${entry.matchId}: ${code}`);
+        if (err?.statusCode === 409) {
+          entry.stopping = true;
+          if (activeSimulators.get(entry.matchId) === entry) {
+            activeSimulators.delete(entry.matchId);
+          }
+        }
       } finally {
         entry.inFlightPromise = null;
         if (!entry.stopping && activeSimulators.get(entry.matchId) === entry) {

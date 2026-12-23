@@ -1,5 +1,9 @@
 import { AppError } from '../../utils/errors.js';
-import { assertValidEventType, getNextPosition } from '../../domain/cricketRules.js';
+import {
+  assertValidEventType,
+  deriveMatchInningsState,
+  getNextDeliveryPosition,
+} from '../../domain/cricketRules.js';
 
 export const ALLOWED_MATCH_STATUSES = Object.freeze([
   'scheduled',
@@ -9,6 +13,7 @@ export const ALLOWED_MATCH_STATUSES = Object.freeze([
 ]);
 
 const ALLOWED_MATCH_STATUS_SET = new Set(ALLOWED_MATCH_STATUSES);
+const TERMINAL_MATCH_STATUS_SET = new Set(['completed', 'abandoned']);
 const MAX_SMALLINT = 32767;
 const MAX_COMMENTARY_LENGTH = 500;
 
@@ -62,6 +67,13 @@ const GET_BALLS_AFTER_SEQ_SQL = `
   SELECT ${BALL_COLUMNS}
   FROM balls
   WHERE match_id = $1 AND seq > $2
+  ORDER BY seq ASC
+`;
+
+const GET_BALL_STATE_ROWS_SQL = `
+  SELECT seq, innings, over_number, ball_number, runs, extras, total_runs, event_type
+  FROM balls
+  WHERE match_id = $1
   ORDER BY seq ASC
 `;
 
@@ -231,9 +243,17 @@ export function createMatchQueries({ db } = {}) {
         throw AppError.notFound(`Match not found: ${id}`);
       }
 
-      const latestResult = await client.query(GET_LATEST_BALL_SQL, [id]);
-      const latestBall = latestResult?.rows?.[0] || null;
-      const nextPosition = getNextPosition(latestBall);
+      if (TERMINAL_MATCH_STATUS_SET.has(match.status)) {
+        throw AppError.conflict(`Cannot record ball because match is ${match.status}`);
+      }
+
+      const ballsResult = await client.query(GET_BALL_STATE_ROWS_SQL, [id]);
+      const existingBalls = ballsResult?.rows || [];
+      const nextPosition = getNextDeliveryPosition(existingBalls);
+
+      if (!nextPosition) {
+        throw AppError.conflict('Cannot record ball because match is already completed');
+      }
 
       const insertResult = await client.query(INSERT_BALL_SQL, [
         id,
@@ -251,6 +271,11 @@ export function createMatchQueries({ db } = {}) {
       const insertedBall = insertResult?.rows?.[0];
       if (!insertedBall) {
         throw new AppError(500, 'INTERNAL_ERROR', 'Unable to persist ball');
+      }
+
+      const postInsertState = deriveMatchInningsState([...existingBalls, insertedBall]);
+      if (postInsertState.isMatchComplete && match.status !== 'completed') {
+        await client.query(UPDATE_MATCH_STATUS_SQL, [id, 'completed']);
       }
 
       await client.query('COMMIT');

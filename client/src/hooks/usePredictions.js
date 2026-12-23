@@ -4,52 +4,15 @@ import {
   getMyPredictionsRequest,
   submitPredictionRequest,
 } from '../services/predictionApi.js';
+import { getNextEligibleTarget } from '../lib/matchState.js';
+
+export { getNextEligibleTarget };
 
 export const PREDICTION_BUCKETS = Object.freeze([
   Object.freeze({ value: '0-5', label: '0–5 runs' }),
   Object.freeze({ value: '6-10', label: '6–10 runs' }),
   Object.freeze({ value: '11+', label: '11+ runs' }),
 ]);
-
-/**
- * Derives the next eligible prediction target matching backend predictionQueries rules:
- *   hasPassed = latestBall.innings > targetInnings ||
- *               (latestBall.innings === targetInnings && latestBall.over_number >= targetOver)
- *
- * Returns `{ innings, over }` with zero-based `over`, or `null` when it cannot be
- * safely determined yet (or when innings 1 is all out with innings 2 not started).
- * The backend remains authoritative for terminal match states and race locking.
- */
-export function getNextEligibleTarget({ status, score, balls }) {
-  const latestBall = Array.isArray(balls) && balls.length > 0 ? balls[0] : null;
-
-  if (latestBall) {
-    const innings = latestBall.innings;
-    if (innings !== 1 && innings !== 2) {
-      return null;
-    }
-
-    const inningsWickets = score?.innings?.[innings]?.wickets;
-    if (Number.isInteger(inningsWickets) && inningsWickets >= 10) {
-      return null;
-    }
-
-    return {
-      innings,
-      over: latestBall.over_number + 1,
-    };
-  }
-
-  // Only treat over 0 as eligible once connected and confirmed 0 deliveries exist.
-  if (status === 'connected' && !score) {
-    return {
-      innings: 1,
-      over: 0,
-    };
-  }
-
-  return null;
-}
 
 /**
  * Manages public leaderboard loading/WS updates, authenticated personal prediction
@@ -200,6 +163,10 @@ export function usePredictions({ matchId, isAuthenticated }) {
     setSubmitSuccess('');
   }, []);
 
+  const clearSubmitSuccess = useCallback(() => {
+    setSubmitSuccess('');
+  }, []);
+
   return {
     leaderboard,
     leaderboardLoading,
@@ -216,5 +183,6 @@ export function usePredictions({ matchId, isAuthenticated }) {
     applyLeaderboardEvent,
     submitPrediction,
     clearFeedback,
+    clearSubmitSuccess,
   };
 }

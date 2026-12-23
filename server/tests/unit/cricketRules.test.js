@@ -4,12 +4,15 @@ import {
   ALL_EVENT_TYPES,
   BALLS_PER_OVER,
   EVENT_TYPES,
+  MAX_WICKETS_PER_INNINGS,
   PREDICTION_BUCKETS,
   assertValidEventType,
   calculateRunRate,
   computeScore,
   computeScoreSnapshots,
+  deriveMatchInningsState,
   formatOvers,
+  getNextDeliveryPosition,
   getNextPosition,
   getPredictionBucket,
   isLegalDelivery,
@@ -383,5 +386,109 @@ describe('computeScoreSnapshots', () => {
 
     assert.throws(() => computeScoreSnapshots(balls, -1), /non-negative safe integer/);
     assert.throws(() => computeScoreSnapshots(balls, 1.5), /non-negative safe integer/);
+  });
+});
+
+describe('deriveMatchInningsState & getNextDeliveryPosition', () => {
+  it('handles NOT_STARTED, 9 wickets, innings break, innings 2 chase, and match completion', () => {
+    assert.equal(MAX_WICKETS_PER_INNINGS, 10);
+
+    const empty = deriveMatchInningsState([]);
+    assert.equal(empty.phase, 'NOT_STARTED');
+    assert.equal(empty.activeInnings, 1);
+    assert.equal(empty.nextEligibleOver, 0);
+    assert.equal(empty.isInningsBreak, false);
+    assert.equal(empty.isMatchComplete, false);
+    assert.deepEqual(getNextDeliveryPosition([]), {
+      seq: 1,
+      innings: 1,
+      over_number: 0,
+      ball_number: 1,
+    });
+
+    const nineWickets = Array.from({ length: 9 }, (_, i) =>
+      makeBall({
+        seq: i + 1,
+        innings: 1,
+        over_number: Math.floor(i / 6),
+        ball_number: (i % 6) + 1,
+        event_type: EVENT_TYPES.WICKET,
+        runs: i === 0 ? 6 : 0,
+      })
+    );
+    const s9 = deriveMatchInningsState(nineWickets);
+    assert.equal(s9.phase, 'INNINGS_1');
+    assert.equal(s9.activeInnings, 1);
+    assert.equal(s9.nextEligibleOver, 2);
+    assert.equal(s9.isInningsBreak, false);
+
+    // 10th wicket enters INNINGS_BREAK without inserting a ball_number=0 row.
+    const tenWickets = [
+      ...nineWickets,
+      makeBall({ seq: 10, innings: 1, over_number: 1, ball_number: 4, event_type: EVENT_TYPES.WICKET }),
+    ];
+    const s10 = deriveMatchInningsState(tenWickets);
+    assert.equal(s10.phase, 'INNINGS_BREAK');
+    assert.equal(s10.activeInnings, 2);
+    assert.equal(s10.nextEligibleOver, 0);
+    assert.equal(s10.isInningsBreak, true);
+    assert.equal(s10.isMatchComplete, false);
+    assert.equal(s10.target, 7); // 6 + 1
+    assert.deepEqual(getNextDeliveryPosition(tenWickets), {
+      seq: 11,
+      innings: 2,
+      over_number: 0,
+      ball_number: 1,
+    });
+
+    // Innings 2 underway with wide extra (illegal ball retains ball_number=1).
+    const inn2Wide = [
+      ...tenWickets,
+      makeBall({ seq: 11, innings: 2, over_number: 0, ball_number: 1, event_type: EVENT_TYPES.WIDE, extras: 1 }),
+    ];
+    const sI2 = deriveMatchInningsState(inn2Wide);
+    assert.equal(sI2.phase, 'INNINGS_2');
+    assert.equal(sI2.activeInnings, 2);
+    assert.equal(sI2.nextEligibleOver, 1);
+    assert.equal(sI2.target, 7);
+    assert.equal(sI2.inn2.runs, 1);
+    assert.deepEqual(getNextDeliveryPosition(inn2Wide), {
+      seq: 12,
+      innings: 2,
+      over_number: 0,
+      ball_number: 1,
+    });
+
+    // Chase target reached (1 + 6 = 7 >= 7).
+    const chased = [
+      ...inn2Wide,
+      makeBall({ seq: 12, innings: 2, over_number: 0, ball_number: 1, event_type: EVENT_TYPES.SIX, runs: 6 }),
+    ];
+    const sChased = deriveMatchInningsState(chased);
+    assert.equal(sChased.phase, 'COMPLETED');
+    assert.equal(sChased.isMatchComplete, true);
+    assert.equal(sChased.completionReason, 'target_reached');
+    assert.equal(sChased.nextEligibleOver, null);
+    assert.equal(getNextDeliveryPosition(chased), null);
+
+    // Innings 2 all out below target.
+    const inn2AllOut = [
+      ...tenWickets,
+      ...Array.from({ length: 10 }, (_, i) =>
+        makeBall({
+          seq: 11 + i,
+          innings: 2,
+          over_number: Math.floor(i / 6),
+          ball_number: (i % 6) + 1,
+          event_type: EVENT_TYPES.WICKET,
+        })
+      ),
+    ];
+    const sAllOut = deriveMatchInningsState(inn2AllOut);
+    assert.equal(sAllOut.phase, 'COMPLETED');
+    assert.equal(sAllOut.isMatchComplete, true);
+    assert.equal(sAllOut.completionReason, 'all_out');
+    assert.equal(sAllOut.nextEligibleOver, null);
+    assert.equal(getNextDeliveryPosition(inn2AllOut), null);
   });
 });

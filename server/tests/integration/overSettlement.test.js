@@ -135,6 +135,20 @@ function createIntegratedMockDb() {
               .sort((a, b) => b.seq - a.seq)[0];
             return { rows: latest ? [{ innings: latest.innings, over_number: latest.over_number }] : [] };
           }
+          if (normalized.includes('FROM balls WHERE match_id = $1 ORDER BY seq ASC')) {
+            return {
+              rows: balls
+                .filter((b) => b.match_id === params[0])
+                .sort((a, b) => a.seq - b.seq)
+                .map((b) => ({ ...b })),
+            };
+          }
+          if (normalized.startsWith('UPDATE matches SET status = $2')) {
+            const m = matches.get(params[0]);
+            if (!m) return { rows: [] };
+            m.status = params[1];
+            return { rows: [{ ...m }] };
+          }
           if (normalized.includes('FROM balls WHERE match_id = $1 ORDER BY seq DESC LIMIT 1')) {
             const latest = balls
               .filter((b) => b.match_id === params[0])

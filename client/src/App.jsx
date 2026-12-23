@@ -186,6 +186,7 @@ function MatchWorkspace() {
                 onSubmitPrediction={predictions.submitPrediction}
                 onRefreshPredictions={predictions.refreshMyPredictions}
                 onClearFeedback={predictions.clearFeedback}
+                onClearSuccess={predictions.clearSubmitSuccess}
               />
               <LeaderboardCard
                 leaderboard={predictions.leaderboard}

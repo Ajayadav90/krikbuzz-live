@@ -1,5 +1,6 @@
 export const BALLS_PER_OVER = 6;
 export const DEFAULT_INNINGS = 1;
+export const MAX_WICKETS_PER_INNINGS = 10;
 
 export const EVENT_TYPES = Object.freeze({
   DOT: 'DOT',
@@ -161,6 +162,152 @@ export function getNextPosition(lastBall = null) {
     over_number: overNumber,
     ball_number: ballNumber + 1,
   };
+}
+
+function getBallTotalRuns(ball) {
+  if (Number.isInteger(ball.total_runs) && ball.total_runs >= 0) {
+    return ball.total_runs;
+  }
+  const runs = Number.isInteger(ball.runs) && ball.runs >= 0 ? ball.runs : 0;
+  const extras = Number.isInteger(ball.extras) && ball.extras >= 0 ? ball.extras : 0;
+  return runs + extras;
+}
+
+/**
+ * Derives authoritative two-innings match phase, active innings, exact next
+ * eligible prediction over, chase target, and completion state from persisted balls.
+ * Keeps `ball_number` strictly 1-based by representing the pre-innings-2 break as
+ * `isInningsBreak: true, activeInnings: 2, nextEligibleOver: 0` with zero fake rows.
+ */
+export function deriveMatchInningsState(balls = []) {
+  const orderedBalls = sortBallsChronologically(balls);
+
+  const inn1 = { runs: 0, wickets: 0, deliveries: 0, maxOver: null };
+  const inn2 = { runs: 0, wickets: 0, deliveries: 0, maxOver: null };
+  let lastBall = null;
+
+  for (const ball of orderedBalls) {
+    if (!ball || typeof ball !== 'object') {
+      throw new TypeError('Each ball must be an object');
+    }
+    assertValidInnings(ball.innings);
+    assertNonNegativeInteger(ball.over_number, 'over_number');
+    const ballTotal = getBallTotalRuns(ball);
+    const wicket = isWicket(ball.event_type);
+    const summary = ball.innings === 1 ? inn1 : inn2;
+
+    summary.runs += ballTotal;
+    summary.deliveries += 1;
+    if (wicket) summary.wickets += 1;
+    if (summary.maxOver === null || ball.over_number > summary.maxOver) {
+      summary.maxOver = ball.over_number;
+    }
+
+    lastBall = ball;
+  }
+
+  if (lastBall === null) {
+    return {
+      phase: 'NOT_STARTED',
+      activeInnings: 1,
+      nextEligibleOver: 0,
+      isInningsBreak: false,
+      isMatchComplete: false,
+      completionReason: null,
+      target: null,
+      inn1,
+      inn2,
+      lastBall: null,
+    };
+  }
+
+  if (inn2.deliveries === 0 && inn1.wickets < MAX_WICKETS_PER_INNINGS) {
+    return {
+      phase: 'INNINGS_1',
+      activeInnings: 1,
+      nextEligibleOver: inn1.maxOver + 1,
+      isInningsBreak: false,
+      isMatchComplete: false,
+      completionReason: null,
+      target: null,
+      inn1,
+      inn2,
+      lastBall,
+    };
+  }
+
+  const target = inn1.runs + 1;
+
+  if (inn2.deliveries === 0) {
+    return {
+      phase: 'INNINGS_BREAK',
+      activeInnings: 2,
+      nextEligibleOver: 0,
+      isInningsBreak: true,
+      isMatchComplete: false,
+      completionReason: null,
+      target,
+      inn1,
+      inn2,
+      lastBall,
+    };
+  }
+
+  const targetReached = inn2.runs >= target;
+  const allOut = inn2.wickets >= MAX_WICKETS_PER_INNINGS;
+
+  if (targetReached || allOut) {
+    return {
+      phase: 'COMPLETED',
+      activeInnings: 2,
+      nextEligibleOver: null,
+      isInningsBreak: false,
+      isMatchComplete: true,
+      completionReason: targetReached ? 'target_reached' : 'all_out',
+      target,
+      inn1,
+      inn2,
+      lastBall,
+    };
+  }
+
+  return {
+    phase: 'INNINGS_2',
+    activeInnings: 2,
+    nextEligibleOver: inn2.maxOver + 1,
+    isInningsBreak: false,
+    isMatchComplete: false,
+    completionReason: null,
+    target,
+    inn1,
+    inn2,
+    lastBall,
+  };
+}
+
+/**
+ * Computes the next persisted delivery position across two innings while keeping
+ * `getNextPosition()` strictly intact and `ball_number` 1-based.
+ * Returns `null` when the match is already completed (all out or target reached).
+ */
+export function getNextDeliveryPosition(balls = []) {
+  const state = deriveMatchInningsState(balls);
+
+  if (state.isMatchComplete) {
+    return null;
+  }
+  if (state.lastBall === null) {
+    return getNextPosition(null);
+  }
+  if (state.isInningsBreak) {
+    return {
+      seq: state.lastBall.seq + 1,
+      innings: 2,
+      over_number: 0,
+      ball_number: 1,
+    };
+  }
+  return getNextPosition(state.lastBall);
 }
 
 function validateBallRecord(ball) {

@@ -6,7 +6,7 @@ import {
   createBallSimulator,
   generateDelivery,
 } from '../../src/services/ballSimulator.js';
-import { ALL_EVENT_TYPES, EVENT_TYPES } from '../../src/domain/cricketRules.js';
+import { ALL_EVENT_TYPES, EVENT_TYPES, computeScore, getNextDeliveryPosition } from '../../src/domain/cricketRules.js';
 
 function createSequenceRng(values) {
   let index = 0;
@@ -366,5 +366,144 @@ describe('createBallSimulator', () => {
     for (const call of matchService.calls) {
       assert.notEqual(call.delivery.event_type, EVENT_TYPES.WICKET);
     }
+  });
+
+  it('transitions cleanly from innings 1 to innings 2 once, keeps continuous seq, and stops on chase or all-out', async () => {
+    function createTwoInningsMatchService({ initialStatus = 'live', initialBalls = [] } = {}) {
+      let status = initialStatus;
+      const balls = [...initialBalls];
+      const events = [];
+      return {
+        balls,
+        events,
+        getStatus: () => status,
+        async getMatchState(matchId) {
+          const score = computeScore(balls);
+          return { match: { id: matchId, status }, score, balls: score.ordered_balls };
+        },
+        async recordBall(matchId, delivery) {
+          if (status === 'completed' || status === 'abandoned') {
+            const err = new Error(`Match is ${status}`);
+            err.statusCode = 409;
+            err.code = 'CONFLICT';
+            throw err;
+          }
+          const next = getNextDeliveryPosition(balls);
+          if (!next) {
+            const err = new Error('Match already completed');
+            err.statusCode = 409;
+            err.code = 'CONFLICT';
+            throw err;
+          }
+          const ball = {
+            match_id: matchId,
+            ...next,
+            ...delivery,
+            total_runs: delivery.runs + delivery.extras,
+          };
+          balls.push(ball);
+          const score = computeScore(balls);
+          if (
+            score.innings[2].total_deliveries > 0 &&
+            (score.innings[2].wickets >= MAX_WICKETS ||
+              score.innings[2].total_runs >= score.innings[1].total_runs + 1)
+          ) {
+            status = 'completed';
+          }
+          events.push({ ball, score });
+          return { ball, score };
+        },
+      };
+    }
+
+    // Scenario 1: Transition at 10th wicket, then chase target reached (4 + 1 = 5).
+    const msChase = createTwoInningsMatchService({
+      initialBalls: [
+        { match_id: 'demo', seq: 1, innings: 1, over_number: 0, ball_number: 1, runs: 4, extras: 0, total_runs: 4, event_type: 'FOUR' },
+        ...Array.from({ length: 9 }, (_, i) => ({
+          match_id: 'demo',
+          seq: i + 2,
+          innings: 1,
+          over_number: Math.floor((i + 1) / 6),
+          ball_number: ((i + 1) % 6) + 1,
+          runs: 0,
+          extras: 0,
+          total_runs: 0,
+          event_type: 'WICKET',
+        })),
+      ],
+    });
+    // Delivery 1: WICKET (10th inn1 wicket). Delivery 2: SIX (inn2 ball 1, chases target 5).
+    const chaseSim = createBallSimulator({
+      matchService: msChase,
+      intervalMs: 10,
+      rng: createSequenceRng([0.85, 0.78, 0.1]),
+      logger: createSilentLogger(),
+    });
+    chaseSim.start('demo');
+    await waitMs(80);
+    await chaseSim.stopAll();
+
+    assert.equal(msChase.events.length, 2);
+    assert.deepEqual(msChase.events.map((e) => e.ball.seq), [11, 12]);
+    assert.equal(msChase.events[0].ball.innings, 1);
+    assert.equal(msChase.events[1].ball.innings, 2);
+    assert.equal(msChase.events[1].ball.over_number, 0);
+    assert.equal(msChase.events[1].ball.ball_number, 1);
+    assert.equal(msChase.events[1].score.current_innings, 2);
+    assert.equal(msChase.getStatus(), 'completed');
+    assert.equal(chaseSim.isRunning('demo'), false);
+
+    // Scenario 2: Innings 2 ends via 10 wickets.
+    const msAllOut = createTwoInningsMatchService({
+      initialBalls: [
+        { match_id: 'demo', seq: 1, innings: 1, over_number: 0, ball_number: 1, runs: 6, extras: 0, total_runs: 6, event_type: 'SIX' },
+        ...Array.from({ length: 10 }, (_, i) => ({
+          match_id: 'demo',
+          seq: i + 2,
+          innings: 1,
+          over_number: Math.floor((i + 1) / 6),
+          ball_number: ((i + 1) % 6) + 1,
+          runs: 0,
+          extras: 0,
+          total_runs: 0,
+          event_type: 'WICKET',
+        })),
+      ],
+    });
+    const allOutSim = createBallSimulator({
+      matchService: msAllOut,
+      intervalMs: 5,
+      rng: () => 0.85, // WICKET
+      logger: createSilentLogger(),
+    });
+    allOutSim.start('demo');
+    await waitMs(180);
+    await allOutSim.stopAll();
+
+    assert.equal(msAllOut.events.length, 10);
+    assert.ok(msAllOut.events.every((e) => e.ball.innings === 2));
+    assert.equal(msAllOut.events[0].ball.over_number, 0);
+    assert.equal(msAllOut.events[0].ball.ball_number, 1);
+    assert.deepEqual(
+      msAllOut.events.map((e) => e.ball.seq),
+      [12, 13, 14, 15, 16, 17, 18, 19, 20, 21]
+    );
+    assert.equal(msAllOut.getStatus(), 'completed');
+    assert.equal(allOutSim.isRunning('demo'), false);
+
+    // Scenario 3: Simulator refuses to bowl on an already-completed match.
+    const msDone = createTwoInningsMatchService({ initialStatus: 'completed' });
+    const doneSim = createBallSimulator({
+      matchService: msDone,
+      intervalMs: 10,
+      rng: () => 0.1,
+      logger: createSilentLogger(),
+    });
+    doneSim.start('demo');
+    await waitMs(40);
+    await doneSim.stopAll();
+    assert.equal(msDone.events.length, 0);
+    assert.equal(doneSim.isRunning('demo'), false);
   });
 });

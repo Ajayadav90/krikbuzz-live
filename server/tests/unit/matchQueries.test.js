@@ -105,6 +105,20 @@ function createMockDb({
             return { rows: match ? [{ id: match.id, status: match.status }] : [] };
           }
 
+          if (normalized.includes('FROM balls WHERE match_id = $1 ORDER BY seq ASC')) {
+            const filtered = ballRows
+              .filter((b) => b.match_id === params[0])
+              .sort((a, b) => a.seq - b.seq);
+            return { rows: filtered.map((b) => ({ ...b })) };
+          }
+
+          if (normalized.startsWith('UPDATE matches SET status = $2')) {
+            const match = matchMap.get(params[0]);
+            if (!match) return { rows: [] };
+            match.status = params[1];
+            return { rows: [{ ...match }] };
+          }
+
           if (normalized.includes('FROM balls WHERE match_id = $1 ORDER BY seq DESC LIMIT 1')) {
             const filtered = ballRows
               .filter((b) => b.match_id === params[0])
@@ -260,7 +274,7 @@ describe('matchQueries', () => {
       const trace = mock.clientLogs[0].trace.map((step) => step.sql);
       assert.equal(trace[0], 'BEGIN');
       assert.match(trace[1], /FROM matches WHERE id = \$1 FOR UPDATE/i);
-      assert.match(trace[2], /FROM balls WHERE match_id = \$1 ORDER BY seq DESC LIMIT 1/i);
+      assert.match(trace[2], /FROM balls WHERE match_id = \$1 ORDER BY seq ASC/i);
       assert.match(trace[3], /^INSERT INTO balls/i);
       assert.equal(trace[4], 'COMMIT');
       assert.equal(mock.clientLogs[0].released, true);
@@ -421,6 +435,72 @@ describe('matchQueries', () => {
 
       // No DB client should ever be acquired for invalid input.
       assert.equal(mock.clientLogs.length, 0);
+    });
+
+    it('transitions to innings 2 over 0 ball 1 after 10th wicket and completes match on target or 10 wickets', async () => {
+      const inn1Balls = Array.from({ length: 10 }, (_, idx) => ({
+        id: `b-${idx + 1}`,
+        match_id: 'demo',
+        seq: idx + 1,
+        innings: 1,
+        over_number: Math.floor(idx / 6),
+        ball_number: (idx % 6) + 1,
+        runs: idx === 0 ? 4 : 0,
+        extras: 0,
+        total_runs: idx === 0 ? 4 : 0,
+        event_type: 'WICKET',
+      }));
+      // Note: total inn1 runs = 4, target = 5.
+      const mock = createMockDb({
+        matches: [
+          { id: 'demo', title: 'Demo', status: 'live' },
+          { id: 'allout-m', title: 'All Out Match', status: 'live' },
+          { id: 'done', title: 'Done', status: 'completed' },
+        ],
+        balls: inn1Balls,
+      });
+      const queries = createMatchQueries({ db: mock.db });
+
+      // First delivery after 10th wicket starts innings 2, over 0, ball 1 with continuous seq 11.
+      const i2b1 = await queries.insertBallTx('demo', { event_type: 'FOUR', runs: 4, extras: 0 });
+      assert.deepEqual(
+        [i2b1.seq, i2b1.innings, i2b1.over_number, i2b1.ball_number, i2b1.total_runs],
+        [11, 2, 0, 1, 4]
+      );
+      assert.equal((await queries.findMatchById('demo')).status, 'live');
+
+      // Reaching target (4 + 1 = 5) completes match inside the same transaction.
+      const i2b2 = await queries.insertBallTx('demo', { event_type: 'RUN', runs: 1, extras: 0 });
+      assert.deepEqual(
+        [i2b2.seq, i2b2.innings, i2b2.over_number, i2b2.ball_number, i2b2.total_runs],
+        [12, 2, 0, 2, 1]
+      );
+      assert.equal((await queries.findMatchById('demo')).status, 'completed');
+
+      // No further deliveries accepted on completed matches.
+      await assert.rejects(
+        () => queries.insertBallTx('demo', { event_type: 'DOT', runs: 0, extras: 0 }),
+        (err) => err instanceof AppError && err.statusCode === 409
+      );
+      await assert.rejects(
+        () => queries.insertBallTx('done', { event_type: 'DOT', runs: 0, extras: 0 }),
+        (err) => err instanceof AppError && err.statusCode === 409
+      );
+
+      // Verify innings 2 all-out also marks match completed transactionally.
+      for (let i = 0; i < 10; i += 1) {
+        await queries.insertBallTx('allout-m', { event_type: 'WICKET', runs: 0, extras: 0 });
+      }
+      assert.equal((await queries.findMatchById('allout-m')).status, 'live');
+      for (let i = 0; i < 10; i += 1) {
+        const b = await queries.insertBallTx('allout-m', { event_type: 'WICKET', runs: 0, extras: 0 });
+        assert.equal(b.innings, 2);
+      }
+      assert.equal((await queries.findMatchById('allout-m')).status, 'completed');
+      await assert.rejects(
+        () => queries.insertBallTx('allout-m', { event_type: 'DOT', runs: 0, extras: 0 }),
+        (err) => err instanceof AppError && err.statusCode === 409
+      );
     });
   });
 });

@@ -1,5 +1,9 @@
 import { AppError } from '../../utils/errors.js';
-import { PREDICTION_BUCKETS } from '../../domain/cricketRules.js';
+import {
+  MAX_WICKETS_PER_INNINGS,
+  PREDICTION_BUCKETS,
+  deriveMatchInningsState,
+} from '../../domain/cricketRules.js';
 
 const VALID_INNINGS_SET = new Set([1, 2]);
 const VALID_BUCKET_SET = new Set(Object.values(PREDICTION_BUCKETS));
@@ -16,19 +20,11 @@ const LOCK_MATCH_FOR_UPDATE_SQL = `
   FOR UPDATE
 `;
 
-const CHECK_OVER_STARTED_SQL = `
-  SELECT 1
-  FROM balls
-  WHERE match_id = $1 AND innings = $2 AND over_number = $3
-  LIMIT 1
-`;
-
-const GET_LATEST_BALL_POSITION_SQL = `
-  SELECT innings, over_number
+const GET_BALL_STATE_ROWS_SQL = `
+  SELECT seq, innings, over_number, ball_number, runs, extras, total_runs, event_type
   FROM balls
   WHERE match_id = $1
-  ORDER BY seq DESC
-  LIMIT 1
+  ORDER BY seq ASC
 `;
 
 const INSERT_PREDICTION_SQL = `
@@ -144,24 +140,43 @@ export function createPredictionQueries({ db } = {}) {
         throw AppError.conflict(`Predictions are closed for ${match.status} match`);
       }
 
-      const startedResult = await client.query(CHECK_OVER_STARTED_SQL, [
-        validMatchId,
-        validInnings,
-        validOver,
-      ]);
-      if ((startedResult?.rows?.length ?? 0) > 0) {
-        throw AppError.conflict('Predictions are locked because this over has already started');
+      const ballsResult = await client.query(GET_BALL_STATE_ROWS_SQL, [validMatchId]);
+      const matchBalls = ballsResult?.rows || [];
+      const inningsState = deriveMatchInningsState(matchBalls);
+
+      if (inningsState.isMatchComplete) {
+        throw AppError.conflict('Predictions are closed because this match is completed');
       }
 
-      const latestBallResult = await client.query(GET_LATEST_BALL_POSITION_SQL, [validMatchId]);
-      const latestBall = latestBallResult?.rows?.[0];
-      if (latestBall) {
-        const hasPassed =
-          latestBall.innings > validInnings ||
-          (latestBall.innings === validInnings && latestBall.over_number >= validOver);
-        if (hasPassed) {
-          throw AppError.conflict('Predictions are locked because this over has already started or passed');
+      if (validInnings !== inningsState.activeInnings) {
+        if (validInnings === 2 && inningsState.activeInnings === 1) {
+          throw AppError.conflict(
+            'Predictions for innings 2 are not open until innings 1 ends'
+          );
         }
+        throw AppError.conflict(
+          'Predictions are closed because innings 1 has ended'
+        );
+      }
+
+      const targetInningsSummary = validInnings === 1 ? inningsState.inn1 : inningsState.inn2;
+      if (targetInningsSummary.wickets >= MAX_WICKETS_PER_INNINGS) {
+        throw AppError.conflict('Predictions are closed because this innings is all out');
+      }
+
+      const overAlreadyStarted = matchBalls.some(
+        (b) => b.innings === validInnings && b.over_number === validOver
+      );
+      if (overAlreadyStarted || validOver < inningsState.nextEligibleOver) {
+        throw AppError.conflict(
+          'Predictions are locked because this over has already started or passed'
+        );
+      }
+
+      if (validOver > inningsState.nextEligibleOver) {
+        throw AppError.conflict(
+          'Predictions are only allowed for the next eligible over'
+        );
       }
 
       const insertResult = await client.query(INSERT_PREDICTION_SQL, [

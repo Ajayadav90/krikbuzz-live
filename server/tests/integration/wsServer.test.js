@@ -80,6 +80,20 @@ function createInMemoryMatchDb({
             const m = matchMap.get(params[0]);
             return { rows: m ? [{ id: m.id, status: m.status }] : [] };
           }
+          if (normalized.includes('FROM balls WHERE match_id = $1 ORDER BY seq ASC')) {
+            return {
+              rows: ballRows
+                .filter((b) => b.match_id === params[0])
+                .sort((a, b) => a.seq - b.seq)
+                .map((b) => ({ ...b })),
+            };
+          }
+          if (normalized.startsWith('UPDATE matches SET status = $2')) {
+            const m = matchMap.get(params[0]);
+            if (!m) return { rows: [] };
+            m.status = params[1];
+            return { rows: [{ ...m }] };
+          }
           if (normalized.includes('FROM balls WHERE match_id = $1 ORDER BY seq DESC LIMIT 1')) {
             const latest = ballRows
               .filter((b) => b.match_id === params[0])

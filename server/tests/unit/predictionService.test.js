@@ -181,6 +181,22 @@ function createSharedMockDb({
             return { rows: latest ? [{ innings: latest.innings, over_number: latest.over_number }] : [] };
           }
 
+          if (normalized.includes('FROM balls WHERE match_id = $1 ORDER BY seq ASC')) {
+            return {
+              rows: ballRows
+                .filter((b) => b.match_id === params[0])
+                .sort((a, b) => a.seq - b.seq)
+                .map((b) => ({ ...b })),
+            };
+          }
+
+          if (normalized.startsWith('UPDATE matches SET status = $2')) {
+            const match = matchMap.get(params[0]);
+            if (!match) return { rows: [] };
+            match.status = params[1];
+            return { rows: [{ ...match }] };
+          }
+
           if (normalized.includes('FROM balls WHERE match_id = $1 ORDER BY seq DESC LIMIT 1')) {
             const latest = ballRows
               .filter((b) => b.match_id === params[0])
@@ -515,5 +531,177 @@ describe('predictionQueries & predictionService', () => {
     assert.equal(mockPredFirst.lockEvents[1], 'UNLOCK:client-0:demo');
     assert.equal(mockPredFirst.lockEvents[2], 'LOCK:client-1:demo');
     assert.equal(mockPredFirst.lockEvents[3], 'UNLOCK:client-1:demo');
+  });
+
+  it('enforces strict two-innings eligibility (empty, 9w, 10w break, inn2 active, future over, completion)', async () => {
+    const mock = createSharedMockDb({
+      matches: [
+        { id: 'empty', title: 'Empty', status: 'live' },
+        { id: 'm1', title: 'Main', status: 'live' },
+      ],
+    });
+    const service = createPredictionService({ db: mock.db });
+    const matchQueries = createMatchQueries({ db: mock.db });
+
+    // No-ball initial state: only innings 1 over 0 allowed.
+    await assert.rejects(
+      () => service.submitPrediction({ matchId: 'empty', userId: 'u1', innings: 1, over: 1, bucket: '0-5' }),
+      (err) => err instanceof AppError && err.statusCode === 409 && /next eligible over/i.test(err.message)
+    );
+    await assert.rejects(
+      () => service.submitPrediction({ matchId: 'empty', userId: 'u1', innings: 2, over: 0, bucket: '0-5' }),
+      (err) => err instanceof AppError && err.statusCode === 409 && /innings 2/i.test(err.message)
+    );
+    const initialPred = await service.submitPrediction({
+      matchId: 'empty',
+      userId: 'u1',
+      innings: 1,
+      over: 0,
+      bucket: '0-5',
+    });
+    assert.equal(initialPred.innings, 1);
+    assert.equal(initialPred.over_number, 0);
+
+    // Build innings 1 with 9 wickets (over 0: 6w + over 1: 3w, total runs = 4).
+    await matchQueries.insertBallTx('m1', { event_type: 'FOUR', runs: 4, extras: 0 });
+    for (let i = 0; i < 9; i += 1) {
+      await matchQueries.insertBallTx('m1', { event_type: 'WICKET', runs: 0, extras: 0 });
+    }
+
+    // At 9 wickets: inn 1 next over (2) accepted; future over (3) and inn 2 rejected.
+    await assert.rejects(
+      () => service.submitPrediction({ matchId: 'm1', userId: 'u1', innings: 1, over: 3, bucket: '6-10' }),
+      (err) => err instanceof AppError && err.statusCode === 409
+    );
+    await assert.rejects(
+      () => service.submitPrediction({ matchId: 'm1', userId: 'u1', innings: 2, over: 0, bucket: '6-10' }),
+      (err) => err instanceof AppError && err.statusCode === 409
+    );
+    const p9w = await service.submitPrediction({
+      matchId: 'm1',
+      userId: 'u1',
+      innings: 1,
+      over: 2,
+      bucket: '6-10',
+    });
+    assert.equal(p9w.over_number, 2);
+
+    // 10th wicket ends innings 1 -> INNINGS_BREAK.
+    await matchQueries.insertBallTx('m1', { event_type: 'WICKET', runs: 0, extras: 0 });
+    await assert.rejects(
+      () => service.submitPrediction({ matchId: 'm1', userId: 'u2', innings: 1, over: 2, bucket: '0-5' }),
+      (err) => err instanceof AppError && err.statusCode === 409 && /innings 1 has ended/i.test(err.message)
+    );
+    await assert.rejects(
+      () => service.submitPrediction({ matchId: 'm1', userId: 'u2', innings: 2, over: 1, bucket: '0-5' }),
+      (err) => err instanceof AppError && err.statusCode === 409 && /next eligible over/i.test(err.message)
+    );
+    const pBreak = await service.submitPrediction({
+      matchId: 'm1',
+      userId: 'u2',
+      innings: 2,
+      over: 0,
+      bucket: '6-10',
+    });
+    assert.equal(pBreak.innings, 2);
+    assert.equal(pBreak.over_number, 0);
+
+    // First innings 2 ball starts over 0 -> over 1 becomes eligible; over 0 locked; inn 1 rejected.
+    await matchQueries.insertBallTx('m1', { event_type: 'RUN', runs: 2, extras: 0 });
+    await assert.rejects(
+      () => service.submitPrediction({ matchId: 'm1', userId: 'u3', innings: 2, over: 0, bucket: '0-5' }),
+      (err) => err instanceof AppError && err.statusCode === 409
+    );
+    await assert.rejects(
+      () => service.submitPrediction({ matchId: 'm1', userId: 'u3', innings: 2, over: 2, bucket: '0-5' }),
+      (err) => err instanceof AppError && err.statusCode === 409
+    );
+    await assert.rejects(
+      () => service.submitPrediction({ matchId: 'm1', userId: 'u3', innings: 1, over: 3, bucket: '0-5' }),
+      (err) => err instanceof AppError && err.statusCode === 409
+    );
+    const pInn2Next = await service.submitPrediction({
+      matchId: 'm1',
+      userId: 'u3',
+      innings: 2,
+      over: 1,
+      bucket: '0-5',
+    });
+    assert.equal(pInn2Next.innings, 2);
+    assert.equal(pInn2Next.over_number, 1);
+
+    // Reaching target (4 + 1 = 5) completes match -> all predictions rejected with 409.
+    await matchQueries.insertBallTx('m1', { event_type: 'FOUR', runs: 4, extras: 0 });
+    await assert.rejects(
+      () => service.submitPrediction({ matchId: 'm1', userId: 'u1', innings: 2, over: 1, bucket: '0-5' }),
+      (err) => err instanceof AppError && err.statusCode === 409
+    );
+
+    // Separate match: innings 2 all out (10 wickets) closes predictions.
+    const mock2 = createSharedMockDb();
+    const s2 = createPredictionService({ db: mock2.db });
+    const mq2 = createMatchQueries({ db: mock2.db });
+    await mq2.insertBallTx('demo', { event_type: 'FOUR', runs: 4, extras: 0 });
+    for (let i = 0; i < 20; i += 1) {
+      await mq2.insertBallTx('demo', { event_type: 'WICKET', runs: 0, extras: 0 });
+    }
+    await assert.rejects(
+      () => s2.submitPrediction({ matchId: 'demo', userId: 'u1', innings: 2, over: 2, bucket: '0-5' }),
+      (err) => err instanceof AppError && err.statusCode === 409
+    );
+  });
+
+  it('serializes concurrent 10th-wicket insertion and innings-1 prediction on parent lock', async () => {
+    const nineWickets = Array.from({ length: 9 }, (_, i) => ({
+      id: `b-${i + 1}`,
+      match_id: 'demo',
+      seq: i + 1,
+      innings: 1,
+      over_number: Math.floor(i / 6),
+      ball_number: (i % 6) + 1,
+      runs: 0,
+      extras: 0,
+      total_runs: 0,
+      event_type: 'WICKET',
+    }));
+
+    // 10th wicket wins lock -> innings 1 over 2 prediction is rejected with 409.
+    const mockWicketFirst = createSharedMockDb({ balls: nineWickets, ballInsertDelayMs: 20 });
+    const [wRes1, pRes1] = await Promise.allSettled([
+      createMatchQueries({ db: mockWicketFirst.db }).insertBallTx('demo', {
+        event_type: 'WICKET',
+        runs: 0,
+        extras: 0,
+      }),
+      createPredictionQueries({ db: mockWicketFirst.db }).createPredictionTx({
+        matchId: 'demo',
+        userId: 'u1',
+        innings: 1,
+        over: 2,
+        bucket: '0-5',
+      }),
+    ]);
+    assert.equal(wRes1.status, 'fulfilled');
+    assert.equal(pRes1.status, 'rejected');
+    assert.equal(pRes1.reason.statusCode, 409);
+
+    // Prediction wins lock -> commits before 10th wicket lands.
+    const mockPredFirst = createSharedMockDb({ balls: nineWickets, predictionDelayMs: 20 });
+    const [pRes2, wRes2] = await Promise.allSettled([
+      createPredictionQueries({ db: mockPredFirst.db }).createPredictionTx({
+        matchId: 'demo',
+        userId: 'u1',
+        innings: 1,
+        over: 2,
+        bucket: '0-5',
+      }),
+      createMatchQueries({ db: mockPredFirst.db }).insertBallTx('demo', {
+        event_type: 'WICKET',
+        runs: 0,
+        extras: 0,
+      }),
+    ]);
+    assert.equal(pRes2.status, 'fulfilled');
+    assert.equal(wRes2.status, 'fulfilled');
   });
 });

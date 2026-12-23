@@ -65,6 +65,22 @@ function createMockDb({
             const match = matchMap.get(params[0]);
             return { rows: match ? [{ id: match.id, status: match.status }] : [] };
           }
+          if (normalized.includes('FROM balls WHERE match_id = $1 ORDER BY seq ASC')) {
+            events.push('BALL_STATE');
+            return {
+              rows: ballRows
+                .filter((b) => b.match_id === params[0])
+                .sort((a, b) => a.seq - b.seq)
+                .map((b) => ({ ...b })),
+            };
+          }
+          if (normalized.startsWith('UPDATE matches SET status = $2')) {
+            events.push('UPDATE_STATUS');
+            const match = matchMap.get(params[0]);
+            if (!match) return { rows: [] };
+            match.status = params[1];
+            return { rows: [{ ...match }] };
+          }
           if (normalized.includes('FROM balls WHERE match_id = $1 ORDER BY seq DESC LIMIT 1')) {
             events.push('LATEST_BALL');
             const latest = ballRows

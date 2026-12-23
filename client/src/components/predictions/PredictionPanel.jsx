@@ -27,6 +27,7 @@ export default function PredictionPanel({
   onSubmitPrediction,
   onRefreshPredictions,
   onClearFeedback,
+  onClearSuccess,
 }) {
   const headingId = useId();
   const radioGroupName = useId();
@@ -52,10 +53,12 @@ export default function PredictionPanel({
 
   const targetKey = target ? `${target.innings}:${target.over}` : 'none';
   useEffect(() => {
-    if (typeof onClearFeedback === 'function') {
-      onClearFeedback();
+    // Clear stale "Saved" banner when the target over advances, but preserve
+    // any rejection error (e.g. 409 race) and the user's selected bucket draft.
+    if (typeof onClearSuccess === 'function') {
+      onClearSuccess();
     }
-  }, [targetKey, onClearFeedback]);
+  }, [targetKey, onClearSuccess]);
 
   async function handleSubmit(event) {
     event.preventDefault();
@@ -113,10 +116,19 @@ export default function PredictionPanel({
       )}
 
       {!target ? (
-        <div className="mt-4 rounded-xl border border-dashed border-slate-700/80 bg-slate-950/40 p-4 text-sm text-slate-400">
-          {status === 'connected'
-            ? 'No upcoming eligible over is currently available for predictions.'
-            : 'Waiting for live match state to determine the next eligible over.'}
+        <div className="mt-4 space-y-3">
+          <div className="rounded-xl border border-dashed border-slate-700/80 bg-slate-950/40 p-4 text-sm text-slate-400">
+            {status === 'connected'
+              ? 'No upcoming eligible over is currently available for predictions.'
+              : 'Waiting for live match state to determine the next eligible over.'}
+          </div>
+          {submitError && (
+            <StatusBanner
+              variant="error"
+              title="Prediction rejected"
+              message={submitError}
+            />
+          )}
         </div>
       ) : !isAuthenticated ? (
         <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/55 p-4">
@@ -171,7 +183,10 @@ export default function PredictionPanel({
                           name={radioGroupName}
                           value={option.value}
                           checked={checked}
-                          onChange={() => setSelectedBucket(option.value)}
+                          onChange={() => {
+                            setSelectedBucket(option.value);
+                            onClearFeedback?.();
+                          }}
                           className="sr-only"
                         />
                         {checked && (

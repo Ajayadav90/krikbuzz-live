@@ -146,7 +146,11 @@ function getInitialOfflineState() {
  */
 export function useMatchSocket(
   matchId = DEFAULT_MATCH_ID,
-  { maxRecentBalls = MAX_RECENT_BALLS, onLeaderboardEvent = null } = {}
+  {
+    maxRecentBalls = MAX_RECENT_BALLS,
+    onLeaderboardEvent = null,
+    onChatEvent = null,
+  } = {}
 ) {
   const normalizedMatchId =
     typeof matchId === 'string' && matchId.trim().length > 0
@@ -167,6 +171,8 @@ export function useMatchSocket(
   const manualReconnectRef = useRef(null);
   const onLeaderboardRef = useRef(onLeaderboardEvent);
   onLeaderboardRef.current = onLeaderboardEvent;
+  const onChatRef = useRef(onChatEvent);
+  onChatRef.current = onChatEvent;
 
   useEffect(() => {
     let disposed = false;
@@ -297,8 +303,20 @@ export function useMatchSocket(
           return;
         }
 
-        // Safely ignore chat room events in this phase (handled in Phase 7.6).
+        // Handle chat broadcast without affecting ball sequence state or backoff.
         if (message.type === 'chat') {
+          const chatMessage = message.message;
+          if (
+            typeof message.matchId === 'string' &&
+            message.matchId.trim() === normalizedMatchId &&
+            chatMessage &&
+            typeof chatMessage === 'object' &&
+            typeof chatMessage.id === 'string' &&
+            chatMessage.id.trim().length > 0 &&
+            typeof chatMessage.text === 'string'
+          ) {
+            onChatRef.current?.(message);
+          }
           return;
         }
 

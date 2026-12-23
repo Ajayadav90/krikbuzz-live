@@ -3,6 +3,7 @@ import { DEFAULT_MATCH_ID } from './config/env.js';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { useMatchSocket } from './hooks/useMatchSocket.js';
 import { usePredictions } from './hooks/usePredictions.js';
+import { useChat } from './hooks/useChat.js';
 import AppHeader from './components/layout/AppHeader.jsx';
 import MobileTabs, { DEFAULT_TABS } from './components/layout/MobileTabs.jsx';
 import StatusBanner from './components/ui/StatusBanner.jsx';
@@ -11,6 +12,7 @@ import BallFeed from './components/match/BallFeed.jsx';
 import OverBreakdown from './components/match/OverBreakdown.jsx';
 import PredictionPanel from './components/predictions/PredictionPanel.jsx';
 import LeaderboardCard from './components/predictions/LeaderboardCard.jsx';
+import ChatPanel from './components/chat/ChatPanel.jsx';
 import AuthModal from './components/auth/AuthModal.jsx';
 
 function PlaceholderCard({
@@ -99,13 +101,18 @@ function MatchWorkspace() {
 
   const { user, isAuthenticated, logout, sessionNotice, clearSessionNotice } = useAuth();
   const predictions = usePredictions({ matchId, isAuthenticated });
+  const chat = useChat({ matchId, isAuthenticated });
+
   const leaderboardEventRef = useRef(predictions.applyLeaderboardEvent);
   leaderboardEventRef.current = predictions.applyLeaderboardEvent;
+  const chatEventRef = useRef(chat.appendLiveMessage);
+  chatEventRef.current = chat.appendLiveMessage;
 
   const { status, score, balls, lastSeq, error, reconnect } = useMatchSocket(
     matchId,
     {
       onLeaderboardEvent: (event) => leaderboardEventRef.current?.(event),
+      onChatEvent: (event) => chatEventRef.current?.(event),
     }
   );
   const banner = getConnectionBanner({
@@ -223,27 +230,22 @@ function MatchWorkspace() {
             </div>
 
             <div className={`${isVisibleOnMobile('chat')} lg:block`}>
-              <PlaceholderCard
-                id="section-chat"
-                headingId="heading-chat"
-                eyebrow="Community"
-                title="Moderated Match Chat"
-                description="Recent chat history and AI-moderated real-time messages for this match will appear here once connected."
-                phaseLabel="Phase 7.6"
-              >
-                <div className="mt-4 rounded-xl border border-dashed border-slate-700/80 bg-slate-950/40 p-4 text-center text-sm text-slate-400">
-                  Chat history and message composer placeholder.
-                </div>
-                {!isAuthenticated && (
-                  <button
-                    type="button"
-                    onClick={() => openAuthModal('login')}
-                    className="mt-3 inline-flex min-h-[38px] items-center rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20"
-                  >
-                    Sign in to send messages
-                  </button>
-                )}
-              </PlaceholderCard>
+              <ChatPanel
+                messages={chat.messages}
+                historyLoading={chat.historyLoading}
+                historyError={chat.historyError}
+                isSending={chat.isSending}
+                sendError={chat.sendError}
+                sendErrorKind={chat.sendErrorKind}
+                cooldownSeconds={chat.cooldownSeconds}
+                isAuthenticated={isAuthenticated}
+                currentUserId={user?.id ?? null}
+                wsStatus={status}
+                onOpenAuth={() => openAuthModal('login')}
+                onSendMessage={chat.sendMessage}
+                onRefreshHistory={chat.refreshHistory}
+                onClearSendError={chat.clearSendError}
+              />
             </div>
 
             <div className={`${isVisibleOnMobile('ai')} lg:block`}>
@@ -266,8 +268,8 @@ function MatchWorkspace() {
 
       <footer className="border-t border-slate-800/80 bg-slate-950/80">
         <div className="mx-auto flex max-w-7xl flex-col gap-1 px-4 py-4 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <span>Krikbuzz Live — Predictions &amp; Leaderboard (Phase 7.5)</span>
-          <span>Chat &amp; AI arrive in Phases 7.6–7.7</span>
+          <span>Krikbuzz Live — Live Chat &amp; Predictions (Phase 7.6)</span>
+          <span>AI Assistant &amp; Summary arrive in Phase 7.7</span>
         </div>
       </footer>
 

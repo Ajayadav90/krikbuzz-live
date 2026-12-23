@@ -1,4 +1,5 @@
 import {
+  askQuestionSchema,
   chatHistoryQuerySchema,
   createChatMessageSchema,
   createPredictionSchema,
@@ -6,22 +7,29 @@ import {
 } from '../validators/matchFeatureSchemas.js';
 
 /**
- * Creates HTTP handlers for match prediction, leaderboard, and chat routes.
- * Always derives user identity from verified req.user.id — never from request input.
+ * Creates HTTP handlers for match prediction, leaderboard, chat, and AI assistant routes.
+ * Always derives authenticated user identity from verified req.user.id — never from request input.
  */
 export function createMatchFeatureController({
   predictionService = null,
   chatService = null,
+  aiAssistantService = null,
 } = {}) {
   if (
-    !predictionService ||
-    typeof predictionService.submitPrediction !== 'function' ||
-    typeof predictionService.getUserPredictions !== 'function' ||
-    typeof predictionService.getLeaderboard !== 'function'
+    predictionService !== null &&
+    (typeof predictionService.submitPrediction !== 'function' ||
+      typeof predictionService.getUserPredictions !== 'function' ||
+      typeof predictionService.getLeaderboard !== 'function')
   ) {
     throw new TypeError(
       'predictionService with submitPrediction, getUserPredictions, and getLeaderboard methods is required'
     );
+  }
+  if (
+    aiAssistantService !== null &&
+    typeof aiAssistantService.askQuestion !== 'function'
+  ) {
+    throw new TypeError('aiAssistantService with an askQuestion method is required');
   }
 
   async function submitPrediction(req, res) {
@@ -85,11 +93,32 @@ export function createMatchFeatureController({
     return res.status(200).json(result);
   }
 
+  async function askAssistant(req, res) {
+    const matchId = matchIdParamSchema.parse(req.params?.id);
+    const body = askQuestionSchema.parse(req.body ?? {});
+    const clientIp = req.ip || req.socket?.remoteAddress || 'unknown';
+
+    try {
+      const answer = await aiAssistantService.askQuestion({
+        matchId,
+        question: body.question,
+        clientIp,
+      });
+      return res.status(200).json({ answer });
+    } catch (err) {
+      if (err?.statusCode === 429 && Number.isInteger(err.retryAfterSeconds)) {
+        res.set('Retry-After', String(err.retryAfterSeconds));
+      }
+      throw err;
+    }
+  }
+
   return {
     submitPrediction,
     getMyPredictions,
     getLeaderboard,
     postChatMessage,
     getChatMessages,
+    askAssistant,
   };
 }

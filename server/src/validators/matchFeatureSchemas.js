@@ -6,6 +6,7 @@ export const MAX_OVER_NUMBER = 32767;
 export const MAX_CHAT_TEXT_LENGTH = 1000;
 export const DEFAULT_CHAT_HISTORY_LIMIT = 50;
 export const MAX_CHAT_HISTORY_LIMIT = 100;
+export const MAX_ASK_QUESTION_LENGTH = 500;
 export const PREDICTION_BUCKET_VALUES = Object.freeze([
   PREDICTION_BUCKETS.LOW,
   PREDICTION_BUCKETS.MEDIUM,
@@ -64,4 +65,18 @@ export const chatHistoryQuerySchema = z.object({
       error: `limit must be between 1 and ${MAX_CHAT_HISTORY_LIMIT}`,
     })
     .default(DEFAULT_CHAT_HISTORY_LIMIT),
+});
+
+/**
+ * Strictly accepts { question: string } trimmed, non-empty, up to 500 characters.
+ * Rejects unexpected fields so clients cannot inject provider options or identity fields.
+ */
+export const askQuestionSchema = z.strictObject({
+  question: z
+    .string({ error: 'Question must be a string' })
+    .trim()
+    .min(1, { error: 'Question is required' })
+    .max(MAX_ASK_QUESTION_LENGTH, {
+      error: `Question must be at most ${MAX_ASK_QUESTION_LENGTH} characters`,
+    }),
 });

@@ -17,6 +17,7 @@ export function createApp({
   authService,
   predictionService,
   chatService,
+  aiAssistantService,
   signAccessTokenFn,
 }) {
   const app = express();
@@ -67,12 +68,13 @@ export function createApp({
     );
   }
 
-  if (predictionService) {
+  if (predictionService || chatService || aiAssistantService) {
     app.use(
       '/api/matches',
       createMatchRouter({
-        predictionService,
-        chatService,
+        predictionService: predictionService ?? null,
+        chatService: chatService ?? null,
+        aiAssistantService: aiAssistantService ?? null,
         jwtConfig: {
           jwtSecret: env.jwtSecret,
           jwtExpiresIn: env.jwtExpiresIn,

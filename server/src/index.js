@@ -5,7 +5,9 @@ import { initPool, checkDatabaseConnection, closePool } from './db/pool.js';
 import { createAuthService } from './services/authService.js';
 import { createPredictionService } from './services/predictionService.js';
 import { createChatService } from './services/chatService.js';
+import { createAiAssistantService } from './services/aiAssistantService.js';
 import { createModerationProvider } from './ai/moderationProvider.js';
+import { createAssistantProvider } from './ai/assistantProvider.js';
 import { createOverSettlementHandler } from './services/overSettlementHandler.js';
 import { createApp } from './app.js';
 import { buildChatMessage } from './ws/wsProtocol.js';
@@ -21,6 +23,7 @@ const env = parseEnv(process.env);
 let authService;
 let predictionService;
 let chatService;
+let aiAssistantService;
 let liveEngine = null;
 let wsHub = null;
 let handleOverSettlement = null;
@@ -54,6 +57,15 @@ if (env.databaseUrl) {
     env,
     logger: console,
   });
+  const assistantProvider = createAssistantProvider({
+    env,
+    logger: console,
+  });
+  aiAssistantService = createAiAssistantService({
+    matchService: liveEngine.matchService,
+    assistantProvider,
+    logger: console,
+  });
   chatService = createChatService({
     db: pool,
     matchQueries: liveEngine.matchQueries,
@@ -85,6 +97,7 @@ const app = createApp({
   authService,
   predictionService,
   chatService,
+  aiAssistantService,
 });
 
 // Using an explicit http.Server allows ws.WebSocketServer (noServer) to share this port.

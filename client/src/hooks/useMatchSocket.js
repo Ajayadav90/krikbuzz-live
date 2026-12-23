@@ -144,7 +144,10 @@ function getInitialOfflineState() {
  * rejection, gap-triggered replay reconnects, exponential backoff, offline/online
  * transitions, bounded feed memory, and React StrictMode cleanup safely.
  */
-export function useMatchSocket(matchId = DEFAULT_MATCH_ID, { maxRecentBalls = MAX_RECENT_BALLS } = {}) {
+export function useMatchSocket(
+  matchId = DEFAULT_MATCH_ID,
+  { maxRecentBalls = MAX_RECENT_BALLS, onLeaderboardEvent = null } = {}
+) {
   const normalizedMatchId =
     typeof matchId === 'string' && matchId.trim().length > 0
       ? matchId.trim()
@@ -162,6 +165,8 @@ export function useMatchSocket(matchId = DEFAULT_MATCH_ID, { maxRecentBalls = MA
   // Refs survive reconnects without forcing socket teardowns.
   const matchStateRef = useRef({ lastSeq: 0, score: null, balls: [] });
   const manualReconnectRef = useRef(null);
+  const onLeaderboardRef = useRef(onLeaderboardEvent);
+  onLeaderboardRef.current = onLeaderboardEvent;
 
   useEffect(() => {
     let disposed = false;
@@ -280,8 +285,20 @@ export function useMatchSocket(matchId = DEFAULT_MATCH_ID, { maxRecentBalls = MA
           return;
         }
 
-        // Safely ignore non-ball room events in Phase 7.3 (handled in Phases 7.5–7.6).
-        if (message.type === 'leaderboard' || message.type === 'chat') {
+        // Handle leaderboard broadcast without affecting ball sequence state.
+        if (message.type === 'leaderboard') {
+          if (
+            typeof message.matchId === 'string' &&
+            message.matchId.trim() === normalizedMatchId &&
+            Array.isArray(message.leaderboard)
+          ) {
+            onLeaderboardRef.current?.(message);
+          }
+          return;
+        }
+
+        // Safely ignore chat room events in this phase (handled in Phase 7.6).
+        if (message.type === 'chat') {
           return;
         }
 

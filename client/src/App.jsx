@@ -1,13 +1,16 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { DEFAULT_MATCH_ID } from './config/env.js';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { useMatchSocket } from './hooks/useMatchSocket.js';
+import { usePredictions } from './hooks/usePredictions.js';
 import AppHeader from './components/layout/AppHeader.jsx';
 import MobileTabs, { DEFAULT_TABS } from './components/layout/MobileTabs.jsx';
 import StatusBanner from './components/ui/StatusBanner.jsx';
 import ScoreHero from './components/match/ScoreHero.jsx';
 import BallFeed from './components/match/BallFeed.jsx';
 import OverBreakdown from './components/match/OverBreakdown.jsx';
+import PredictionPanel from './components/predictions/PredictionPanel.jsx';
+import LeaderboardCard from './components/predictions/LeaderboardCard.jsx';
 import AuthModal from './components/auth/AuthModal.jsx';
 
 function PlaceholderCard({
@@ -95,7 +98,16 @@ function MatchWorkspace() {
   const matchId = DEFAULT_MATCH_ID;
 
   const { user, isAuthenticated, logout, sessionNotice, clearSessionNotice } = useAuth();
-  const { status, score, balls, lastSeq, error, reconnect } = useMatchSocket(matchId);
+  const predictions = usePredictions({ matchId, isAuthenticated });
+  const leaderboardEventRef = useRef(predictions.applyLeaderboardEvent);
+  leaderboardEventRef.current = predictions.applyLeaderboardEvent;
+
+  const { status, score, balls, lastSeq, error, reconnect } = useMatchSocket(
+    matchId,
+    {
+      onLeaderboardEvent: (event) => leaderboardEventRef.current?.(event),
+    }
+  );
   const banner = getConnectionBanner({
     status,
     error,
@@ -183,35 +195,31 @@ function MatchWorkspace() {
 
           {/* Secondary column: Predictions, Chat, and AI placeholders */}
           <div className="space-y-5 lg:col-span-5">
-            <div className={`${isVisibleOnMobile('predict')} lg:block`}>
-              <PlaceholderCard
-                id="section-predict"
-                headingId="heading-predict"
-                eyebrow="Predictions &amp; Rankings"
-                title="Over Predictions &amp; Leaderboard"
-                description="Pick run buckets (0–5, 6–10, 11+) for upcoming overs and track live ranked leaderboard updates."
-                phaseLabel="Phase 7.5"
-              >
-                <div className="mt-4 flex flex-wrap gap-2">
-                  {['0-5 runs', '6-10 runs', '11+ runs'].map((bucket) => (
-                    <span
-                      key={bucket}
-                      className="rounded-lg border border-dashed border-slate-700 bg-slate-950/50 px-3 py-1.5 text-xs font-medium text-slate-400"
-                    >
-                      {bucket}
-                    </span>
-                  ))}
-                </div>
-                {!isAuthenticated && (
-                  <button
-                    type="button"
-                    onClick={() => openAuthModal('login')}
-                    className="mt-4 inline-flex min-h-[38px] items-center rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20"
-                  >
-                    Sign in to submit predictions
-                  </button>
-                )}
-              </PlaceholderCard>
+            <div className={`${isVisibleOnMobile('predict')} space-y-5 lg:block`}>
+              <PredictionPanel
+                status={status}
+                score={score}
+                balls={balls}
+                isAuthenticated={isAuthenticated}
+                onOpenAuth={() => openAuthModal('login')}
+                myPredictions={predictions.myPredictions}
+                predictionsLoading={predictions.predictionsLoading}
+                predictionsError={predictions.predictionsError}
+                isSubmitting={predictions.isSubmitting}
+                submitError={predictions.submitError}
+                submitSuccess={predictions.submitSuccess}
+                onSubmitPrediction={predictions.submitPrediction}
+                onRefreshPredictions={predictions.refreshMyPredictions}
+                onClearFeedback={predictions.clearFeedback}
+              />
+              <LeaderboardCard
+                leaderboard={predictions.leaderboard}
+                loading={predictions.leaderboardLoading}
+                error={predictions.leaderboardError}
+                lastSettlement={predictions.lastSettlement}
+                currentUserId={user?.id ?? null}
+                onRefresh={predictions.refreshLeaderboard}
+              />
             </div>
 
             <div className={`${isVisibleOnMobile('chat')} lg:block`}>
@@ -258,8 +266,8 @@ function MatchWorkspace() {
 
       <footer className="border-t border-slate-800/80 bg-slate-950/80">
         <div className="mx-auto flex max-w-7xl flex-col gap-1 px-4 py-4 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <span>Krikbuzz Live — Live Match &amp; Auth (Phase 7.4)</span>
-          <span>Predictions, Chat &amp; AI arrive in Phases 7.5–7.7</span>
+          <span>Krikbuzz Live — Predictions &amp; Leaderboard (Phase 7.5)</span>
+          <span>Chat &amp; AI arrive in Phases 7.6–7.7</span>
         </div>
       </footer>
 

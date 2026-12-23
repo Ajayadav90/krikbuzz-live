@@ -6,6 +6,7 @@ import {
 } from './services/ballSimulator.js';
 
 export const DEMO_MATCH_ID = 'demo';
+const TERMINAL_MATCH_STATUSES = new Set(['completed', 'abandoned']);
 
 export function getSafeErrorTag(err) {
   return err?.code || err?.name || 'ERROR';
@@ -73,9 +74,20 @@ export function createLiveEngine({
     }
 
     const run = (async () => {
-      await matchService.getMatch(DEMO_MATCH_ID);
+      const existingMatch = await matchService.getMatch(DEMO_MATCH_ID);
       if (stopping) {
-        return createShuttingDownResult();
+        return createShuttingDownResult(existingMatch);
+      }
+
+      if (TERMINAL_MATCH_STATUSES.has(existingMatch?.status)) {
+        return {
+          match: existingMatch,
+          startResult: {
+            started: false,
+            matchId: DEMO_MATCH_ID,
+            reason: `match_${existingMatch.status}`,
+          },
+        };
       }
 
       const match = await matchService.setMatchStatus(DEMO_MATCH_ID, 'live');

@@ -158,9 +158,46 @@ describe('createLiveEngine', () => {
     assert.deepEqual(engine.simulator.getActiveMatches(), []);
   });
 
-  it('never starts simulator when demo match is in a terminal status', async () => {
+  it('allows completed and abandoned demo matches to start up safely without transitioning or starting simulator', async () => {
+    for (const terminalStatus of ['completed', 'abandoned']) {
+      const pool = createFakePool({
+        match: { id: 'demo', title: 'Krikbuzz Demo Match', status: terminalStatus },
+      });
+      const engine = createLiveEngine({
+        pool,
+        intervalMs: 60_000,
+        logger: createSilentLogger(),
+      });
+
+      const result = await engine.startDemoMatch();
+      assert.equal(result.match.id, 'demo');
+      assert.equal(result.match.status, terminalStatus);
+      assert.deepEqual(result.startResult, {
+        started: false,
+        matchId: 'demo',
+        reason: `match_${terminalStatus}`,
+      });
+      assert.equal(engine.simulator.isRunning('demo'), false);
+      assert.deepEqual(engine.simulator.getActiveMatches(), []);
+      assert.equal(pool.getMatch().status, terminalStatus);
+      // Confirm no UPDATE matches statement was ever attempted.
+      assert.equal(
+        pool.calls.some((c) => c.sql.startsWith('UPDATE matches')),
+        false
+      );
+
+      // Confirm lifecycle rules remain strict: terminal matches cannot be restarted via setMatchStatus.
+      await assert.rejects(
+        () => engine.matchService.setMatchStatus('demo', 'live'),
+        (err) => err instanceof AppError && err.statusCode === 409
+      );
+      assert.equal(pool.getMatch().status, terminalStatus);
+    }
+  });
+
+  it('preserves existing startup behavior when demo match is already live', async () => {
     const pool = createFakePool({
-      match: { id: 'demo', title: 'Krikbuzz Demo Match', status: 'completed' },
+      match: { id: 'demo', title: 'Krikbuzz Demo Match', status: 'live' },
     });
     const engine = createLiveEngine({
       pool,
@@ -168,11 +205,46 @@ describe('createLiveEngine', () => {
       logger: createSilentLogger(),
     });
 
+    try {
+      const first = await engine.startDemoMatch();
+      assert.equal(first.match.status, 'live');
+      assert.deepEqual(first.startResult, { started: true, matchId: 'demo' });
+      assert.equal(engine.simulator.isRunning('demo'), true);
+
+      const second = await engine.startDemoMatch();
+      assert.deepEqual(second.startResult, {
+        started: false,
+        matchId: 'demo',
+        reason: 'already_running',
+      });
+    } finally {
+      await engine.stop();
+    }
+  });
+
+  it('propagates unexpected simulator start failures instead of swallowing them', async () => {
+    const pool = createFakePool({
+      match: { id: 'demo', title: 'Krikbuzz Demo Match', status: 'live' },
+    });
+    const engine = createLiveEngine({
+      pool,
+      logger: createSilentLogger(),
+      createBallSimulatorFn: () => ({
+        start() {
+          throw new Error('unexpected simulator failure');
+        },
+        async stopAll() {
+          return { stopped: [] };
+        },
+        isRunning: () => false,
+        getActiveMatches: () => [],
+      }),
+    });
+
     await assert.rejects(
       () => engine.startDemoMatch(),
-      (err) => err instanceof AppError && err.statusCode === 409
+      /unexpected simulator failure/
     );
-    assert.equal(engine.simulator.isRunning('demo'), false);
   });
 
   it('never starts simulator when database initialization query fails', async () => {

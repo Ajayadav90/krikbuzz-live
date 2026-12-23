@@ -20,10 +20,14 @@ export function createApp({
   aiAssistantService,
   inningsSummaryService,
   signAccessTokenFn,
+  signupRateLimiter,
+  loginRateLimiter,
+  summaryRateLimiter,
 }) {
   const app = express();
 
   app.disable('x-powered-by');
+  app.set('trust proxy', env?.trustProxy ?? false);
   app.use(helmet());
 
   app.use(
@@ -65,6 +69,8 @@ export function createApp({
           jwtExpiresIn: env.jwtExpiresIn,
         },
         signAccessTokenFn,
+        signupRateLimiter,
+        loginRateLimiter,
       })
     );
   }
@@ -81,6 +87,7 @@ export function createApp({
           jwtSecret: env.jwtSecret,
           jwtExpiresIn: env.jwtExpiresIn,
         },
+        summaryRateLimiter,
       })
     );
   }

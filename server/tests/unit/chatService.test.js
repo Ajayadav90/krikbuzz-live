@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_CHAT_MAX_TRACKED_USERS,
   DEFAULT_CHAT_WINDOW_MS,
   DEFAULT_MAX_CHAT_MESSAGES,
   createChatRateLimiter,
@@ -96,6 +97,40 @@ describe('createChatRateLimiter', () => {
     assert.throws(() => createChatRateLimiter({ windowMs: -1 }), /positive integer/);
     const limiter = createChatRateLimiter();
     assert.throws(() => limiter.consume(''), /non-empty string/);
+  });
+
+  it('bounds tracked users with maxKeys and prunes expired entries before evicting active users', () => {
+    assert.equal(DEFAULT_CHAT_MAX_TRACKED_USERS, 10_000);
+    let now = 0;
+    const limiter = createChatRateLimiter({
+      maxAttempts: 5,
+      windowMs: 10_000,
+      cleanupIntervalMs: 60_000,
+      maxKeys: 3,
+      nowFn: () => now,
+    });
+
+    assert.equal(limiter.consume('expired-user').allowed, true);
+    now = 11_000; // expired-user is now stale, though cleanupInterval has not fired yet
+    assert.equal(limiter.consume('active-1').allowed, true);
+    assert.equal(limiter.consume('active-2').allowed, true);
+    assert.equal(limiter.getTrackedUserCount(), 3);
+
+    // Exhaust active-1 while active-2 has 1 attempt.
+    for (let i = 0; i < 4; i += 1) {
+      assert.equal(limiter.consume('active-1').allowed, true);
+    }
+    assert.equal(limiter.consume('active-1').allowed, false);
+
+    // Adding active-3 must prune expired-user rather than evicting active-1 or active-2.
+    assert.equal(limiter.consume('active-3').allowed, true);
+    assert.equal(limiter.getTrackedUserCount(), 3);
+    assert.equal(limiter.consume('active-1').allowed, false);
+    assert.equal(limiter.consume('active-2').remaining, 3);
+
+    // When all 3 slots are active, adding active-4 keeps map bounded at maxKeys=3.
+    assert.equal(limiter.consume('active-4').allowed, true);
+    assert.equal(limiter.getTrackedUserCount(), 3);
   });
 });
 

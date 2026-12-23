@@ -1,10 +1,34 @@
 import { z } from 'zod';
 
+const NON_NEGATIVE_INT_PATTERN = /^\d+$/;
+
+const trustProxySchema = z
+  .string()
+  .trim()
+  .optional()
+  .transform((raw, ctx) => {
+    if (raw === undefined || raw === '' || raw === 'false') {
+      return false;
+    }
+    if (NON_NEGATIVE_INT_PATTERN.test(raw)) {
+      const hops = Number(raw);
+      if (Number.isSafeInteger(hops) && hops >= 0) {
+        return hops;
+      }
+    }
+    ctx.addIssue({
+      code: 'custom',
+      message: "must be 'false' or a non-negative integer hop count",
+    });
+    return z.NEVER;
+  });
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(5000),
   DATABASE_URL: z.string().trim().optional(),
   CORS_ORIGIN: z.string().trim().default('http://localhost:5173'),
+  TRUST_PROXY: trustProxySchema,
   JWT_SECRET: z.string().trim().optional(),
   JWT_EXPIRES_IN: z.string().trim().default('7d'),
   AI_PROVIDER: z.enum(['gemini', 'mock']).default('gemini'),
@@ -52,6 +76,7 @@ export function parseEnv(source = process.env) {
     port: data.PORT,
     databaseUrl: data.DATABASE_URL || '',
     corsOrigins,
+    trustProxy: data.TRUST_PROXY,
     jwtSecret: data.JWT_SECRET || '',
     jwtExpiresIn: data.JWT_EXPIRES_IN,
     aiProvider: data.AI_PROVIDER,

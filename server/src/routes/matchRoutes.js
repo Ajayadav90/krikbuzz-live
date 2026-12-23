@@ -1,6 +1,15 @@
 import { Router } from 'express';
 import { createRequireAuth } from '../middleware/auth.js';
 import { createMatchFeatureController } from '../controllers/matchFeatureController.js';
+import {
+  DEFAULT_MAX_TRACKED_KEYS,
+  DEFAULT_RATE_WINDOW_MS,
+  createBoundedRateLimiter,
+  createIpRateLimitMiddleware,
+} from '../utils/boundedRateLimiter.js';
+
+export const DEFAULT_SUMMARY_MAX_REQUESTS = 30;
+export const DEFAULT_SUMMARY_RATE_WINDOW_MS = DEFAULT_RATE_WINDOW_MS;
 
 /**
  * Creates the Express router mounted at /api/matches.
@@ -19,6 +28,11 @@ export function createMatchRouter({
   inningsSummaryService = null,
   jwtConfig,
   requireAuth,
+  summaryRateLimiter = createBoundedRateLimiter({
+    maxAttempts: DEFAULT_SUMMARY_MAX_REQUESTS,
+    windowMs: DEFAULT_SUMMARY_RATE_WINDOW_MS,
+    maxKeys: DEFAULT_MAX_TRACKED_KEYS,
+  }),
 } = {}) {
   const router = Router();
   const controller = createMatchFeatureController({
@@ -47,7 +61,11 @@ export function createMatchRouter({
   }
 
   if (inningsSummaryService) {
-    router.get('/:id/summary', controller.getInningsSummary);
+    const limitSummary = createIpRateLimitMiddleware({
+      limiter: summaryRateLimiter,
+      message: 'Rate limit exceeded: too many summary requests, please retry shortly.',
+    });
+    router.get('/:id/summary', limitSummary, controller.getInningsSummary);
   }
 
   return router;

@@ -52,5 +52,23 @@ describe('parseEnv', () => {
     });
     assert.equal(env.port, 8080);
     assert.equal(env.nodeEnv, 'production');
+    assert.equal(env.trustProxy, false);
+  });
+
+  it('validates TRUST_PROXY strictly (default false, explicit non-negative hop count, rejects true/invalid)', () => {
+    assert.equal(parseEnv({}).trustProxy, false);
+    assert.equal(parseEnv({ TRUST_PROXY: 'false' }).trustProxy, false);
+    assert.equal(parseEnv({ TRUST_PROXY: '' }).trustProxy, false);
+    assert.equal(parseEnv({ TRUST_PROXY: '0' }).trustProxy, 0);
+    assert.equal(parseEnv({ TRUST_PROXY: '1' }).trustProxy, 1);
+    assert.equal(parseEnv({ TRUST_PROXY: ' 2 ' }).trustProxy, 2);
+
+    for (const bad of ['true', 'TRUE', '-1', '1.5', 'abc', 'yes', '1a']) {
+      assert.throws(
+        () => parseEnv({ TRUST_PROXY: bad }),
+        /Invalid environment configuration/,
+        `Expected TRUST_PROXY=${bad} to fail`
+      );
+    }
   });
 });

@@ -1,15 +1,24 @@
 import { AppError } from '../utils/errors.js';
+import {
+  DEFAULT_CLEANUP_INTERVAL_MS,
+  DEFAULT_MAX_TRACKED_KEYS,
+  DEFAULT_RATE_WINDOW_MS,
+  createBoundedRateLimiter,
+  normalizeRateLimitKey,
+} from '../utils/boundedRateLimiter.js';
 import { buildMatchContext } from '../ai/matchContext.js';
 import {
   ASSISTANT_UNAVAILABLE_MESSAGE,
   normalizeAnswerText,
 } from '../ai/assistantPolicy.js';
 
+export { createBoundedRateLimiter };
+
 export const DEFAULT_AI_IP_MAX_REQUESTS = 10;
 export const DEFAULT_AI_GLOBAL_MAX_REQUESTS = 30;
-export const DEFAULT_AI_RATE_WINDOW_MS = 60_000;
-export const DEFAULT_AI_CLEANUP_INTERVAL_MS = 60_000;
-export const DEFAULT_AI_MAX_TRACKED_IPS = 10_000;
+export const DEFAULT_AI_RATE_WINDOW_MS = DEFAULT_RATE_WINDOW_MS;
+export const DEFAULT_AI_CLEANUP_INTERVAL_MS = DEFAULT_CLEANUP_INTERVAL_MS;
+export const DEFAULT_AI_MAX_TRACKED_IPS = DEFAULT_MAX_TRACKED_KEYS;
 const GLOBAL_RATE_KEY = '__global__';
 
 function getSafeErrorTag(err) {
@@ -17,118 +26,7 @@ function getSafeErrorTag(err) {
 }
 
 function normalizeClientIp(clientIp) {
-  if (typeof clientIp !== 'string') {
-    return 'unknown';
-  }
-  const trimmed = clientIp.trim();
-  return trimmed.length > 0 ? trimmed : 'unknown';
-}
-
-/**
- * Synchronous, bounded sliding-window rate limiter keyed by string.
- * - No awaits inside consume(), so concurrent requests within one process cannot bypass limits.
- * - Prunes expired buckets lazily and enforces maxKeys with oldest-key eviction to prevent
- *   unbounded memory growth under high-cardinality IP traffic.
- */
-export function createBoundedRateLimiter({
-  maxAttempts,
-  windowMs = DEFAULT_AI_RATE_WINDOW_MS,
-  cleanupIntervalMs = DEFAULT_AI_CLEANUP_INTERVAL_MS,
-  maxKeys = DEFAULT_AI_MAX_TRACKED_IPS,
-  nowFn = Date.now,
-} = {}) {
-  if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
-    throw new TypeError('maxAttempts must be a positive integer');
-  }
-  if (!Number.isInteger(windowMs) || windowMs < 1) {
-    throw new TypeError('windowMs must be a positive integer');
-  }
-  if (!Number.isInteger(cleanupIntervalMs) || cleanupIntervalMs < 0) {
-    throw new TypeError('cleanupIntervalMs must be a non-negative integer');
-  }
-  if (!Number.isInteger(maxKeys) || maxKeys < 1) {
-    throw new TypeError('maxKeys must be a positive integer');
-  }
-  if (typeof nowFn !== 'function') {
-    throw new TypeError('nowFn must be a function');
-  }
-
-  const buckets = new Map();
-  let lastCleanupAt = nowFn();
-
-  function cleanup(now = nowFn()) {
-    const cutoff = now - windowMs;
-    let removed = 0;
-
-    for (const [key, timestamps] of buckets.entries()) {
-      const active = timestamps.filter((ts) => ts > cutoff);
-      if (active.length === 0) {
-        buckets.delete(key);
-        removed += 1;
-      } else if (active.length !== timestamps.length) {
-        buckets.set(key, active);
-      }
-    }
-
-    lastCleanupAt = now;
-    return removed;
-  }
-
-  function consume(rawKey) {
-    const key = typeof rawKey === 'string' && rawKey.trim().length > 0 ? rawKey.trim() : 'unknown';
-    const now = nowFn();
-
-    if (cleanupIntervalMs > 0 && now - lastCleanupAt >= cleanupIntervalMs) {
-      cleanup(now);
-    }
-
-    const cutoff = now - windowMs;
-    const existing = buckets.get(key);
-    const active = existing ? existing.filter((ts) => ts > cutoff) : [];
-
-    if (active.length >= maxAttempts) {
-      buckets.set(key, active);
-      const retryAfterMs = Math.max(1, active[0] + windowMs - now);
-      return {
-        allowed: false,
-        remaining: 0,
-        retryAfterSeconds: Math.ceil(retryAfterMs / 1000),
-      };
-    }
-
-    if (!existing && buckets.size >= maxKeys) {
-      cleanup(now);
-      if (buckets.size >= maxKeys) {
-        const oldestKey = buckets.keys().next().value;
-        if (oldestKey !== undefined) {
-          buckets.delete(oldestKey);
-        }
-      }
-    }
-
-    active.push(now);
-    // Re-insert so Map iteration order tracks least-recently-updated keys.
-    if (existing) {
-      buckets.delete(key);
-    }
-    buckets.set(key, active);
-
-    return {
-      allowed: true,
-      remaining: maxAttempts - active.length,
-      retryAfterSeconds: 0,
-    };
-  }
-
-  function getTrackedKeyCount() {
-    return buckets.size;
-  }
-
-  return {
-    consume,
-    cleanup,
-    getTrackedKeyCount,
-  };
+  return normalizeRateLimitKey(clientIp);
 }
 
 /**

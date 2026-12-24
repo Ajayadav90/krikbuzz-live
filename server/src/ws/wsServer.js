@@ -4,6 +4,7 @@ import {
   WS_CLOSE_GOING_AWAY,
   WS_CLOSE_TRY_AGAIN_LATER,
   buildBallMessage,
+  formatScoreForWire,
   isAllowedOrigin,
   parseUpgradeRequest,
 } from './wsProtocol.js';
@@ -19,6 +20,8 @@ const MAX_PAYLOAD_BYTES = 4 * 1024;
 export const DEFAULT_MAX_TOTAL_CONNECTIONS = 500;
 export const DEFAULT_MAX_CONNECTIONS_PER_IP = 10;
 export const DEFAULT_MAX_BUFFERED_BYTES = 1024 * 1024;
+export const DEFAULT_SOFT_BUFFERED_BYTES_CAP = 256 * 1024;
+export const DEFAULT_DRAIN_TIMEOUT_MS = 15_000;
 
 const HTTP_STATUS_TEXT = {
   400: 'Bad Request',
@@ -86,6 +89,7 @@ export function createWebSocketHub({
   maxTotalConnections = DEFAULT_MAX_TOTAL_CONNECTIONS,
   maxConnectionsPerIp = DEFAULT_MAX_CONNECTIONS_PER_IP,
   maxBufferedBytes = DEFAULT_MAX_BUFFERED_BYTES,
+  drainTimeoutMs = DEFAULT_DRAIN_TIMEOUT_MS,
   trustProxy = false,
   trustedProxyIps = [],
   heartbeatIntervalMs = DEFAULT_HEARTBEAT_INTERVAL_MS,
@@ -113,9 +117,17 @@ export function createWebSocketHub({
   if (!Number.isInteger(maxBufferedBytes) || maxBufferedBytes < 1) {
     throw new TypeError('maxBufferedBytes must be a positive integer');
   }
+  if (!Number.isInteger(drainTimeoutMs) || drainTimeoutMs < 1) {
+    throw new TypeError('drainTimeoutMs must be a positive integer');
+  }
   if (!Number.isInteger(heartbeatIntervalMs) || heartbeatIntervalMs < 1) {
     throw new TypeError('heartbeatIntervalMs must be a positive integer');
   }
+
+  const softBufferedBytes = Math.min(
+    DEFAULT_SOFT_BUFFERED_BYTES_CAP,
+    Math.max(1, Math.floor(maxBufferedBytes / 2))
+  );
 
   const wss = new WebSocketServer({
     noServer: true,
@@ -161,36 +173,188 @@ export function createWebSocketHub({
     return { ok: true, release };
   }
 
+  function detachListener(emitter, event, handler) {
+    if (!emitter || !handler) {
+      return;
+    }
+    if (typeof emitter.off === 'function') {
+      emitter.off(event, handler);
+    } else if (typeof emitter.removeListener === 'function') {
+      emitter.removeListener(event, handler);
+    }
+  }
+
   function cleanupClient(client) {
     if (client.closed) {
       return;
     }
     client.closed = true;
     client.buffer = [];
+    const wakeDrain = client.wakeDrain;
+    client.wakeDrain = null;
+    if (typeof wakeDrain === 'function') {
+      wakeDrain();
+    }
     rooms.removeClient(client.matchId, client);
     if (typeof client.releaseConnection === 'function') {
       client.releaseConnection();
     }
   }
 
+  function closeOverloadedClient(client, reason) {
+    const { ws } = client;
+    cleanupClient(client);
+    try {
+      ws.close(WS_CLOSE_TRY_AGAIN_LATER, reason);
+    } catch {
+      try {
+        ws.terminate();
+      } catch {
+        // Already closed.
+      }
+    }
+  }
+
+  /**
+   * Waits for a client's underlying socket to drain without blocking other clients.
+   * Resolves cleanly with 'ok', 'closed', or 'timeout', and always removes all
+   * registered listeners and timers.
+   */
+  async function waitForSocketDrain(client, timeoutMs = drainTimeoutMs) {
+    const { ws } = client;
+    if (closing || client.closed || ws.readyState !== WebSocket.OPEN) {
+      return 'closed';
+    }
+
+    const rawSocket = ws._socket;
+    if (!rawSocket || rawSocket.destroyed) {
+      return rawSocket?.destroyed ? 'closed' : 'ok';
+    }
+    if (typeof rawSocket.once !== 'function' && typeof rawSocket.on !== 'function') {
+      return 'ok';
+    }
+
+    if (Number(ws.bufferedAmount || 0) < softBufferedBytes) {
+      return 'ok';
+    }
+
+    let timer = null;
+    let onDrain = null;
+    let onClose = null;
+    let onError = null;
+    let onWsClose = null;
+    let onWsError = null;
+
+    try {
+      return await new Promise((resolve) => {
+        let settled = false;
+        const finish = (outcome) => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          resolve(outcome);
+        };
+
+        onDrain = () => finish('ok');
+        onClose = () => finish('closed');
+        onError = () => finish('closed');
+        onWsClose = () => finish('closed');
+        onWsError = () => finish('closed');
+
+        client.wakeDrain = () => finish('closed');
+
+        const addListener = typeof rawSocket.on === 'function'
+          ? (ev, fn) => rawSocket.on(ev, fn)
+          : (ev, fn) => rawSocket.once(ev, fn);
+
+        addListener('drain', onDrain);
+        addListener('close', onClose);
+        addListener('error', onError);
+        if (typeof ws.on === 'function') {
+          ws.on('close', onWsClose);
+          ws.on('error', onWsError);
+        }
+
+        timer = setTimeout(() => finish('timeout'), timeoutMs);
+        timer.unref?.();
+
+        // Recheck state and bufferedAmount AFTER listener registration to avoid
+        // missing a drain or close that occurred between the initial check and attach.
+        if (
+          closing ||
+          client.closed ||
+          ws.readyState !== WebSocket.OPEN ||
+          rawSocket.destroyed
+        ) {
+          finish('closed');
+          return;
+        }
+        if (Number(ws.bufferedAmount || 0) < softBufferedBytes) {
+          finish('ok');
+        }
+      });
+    } finally {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      client.wakeDrain = null;
+      detachListener(rawSocket, 'drain', onDrain);
+      detachListener(rawSocket, 'close', onClose);
+      detachListener(rawSocket, 'error', onError);
+      detachListener(ws, 'close', onWsClose);
+      detachListener(ws, 'error', onWsError);
+    }
+  }
+
+  async function pauseForBackpressureIfNeeded(client) {
+    const { ws } = client;
+    if (closing || client.closed || ws.readyState !== WebSocket.OPEN) {
+      cleanupClient(client);
+      return false;
+    }
+
+    const initialBuffered = Number(ws.bufferedAmount || 0);
+    if (initialBuffered > maxBufferedBytes) {
+      closeOverloadedClient(client, 'Client backpressure limit exceeded');
+      return false;
+    }
+    if (initialBuffered < softBufferedBytes) {
+      return true;
+    }
+
+    const outcome = await waitForSocketDrain(client, drainTimeoutMs);
+    if (
+      outcome === 'closed' ||
+      closing ||
+      client.closed ||
+      ws.readyState !== WebSocket.OPEN
+    ) {
+      cleanupClient(client);
+      return false;
+    }
+    if (outcome === 'timeout') {
+      closeOverloadedClient(client, 'Client backpressure drain timeout');
+      return false;
+    }
+
+    if (Number(ws.bufferedAmount || 0) > maxBufferedBytes) {
+      closeOverloadedClient(client, 'Client backpressure limit exceeded');
+      return false;
+    }
+    return true;
+  }
+
   function sendJson(client, message) {
     const { ws } = client;
     if (client.closed || ws.readyState !== WebSocket.OPEN) {
-      return;
+      return false;
     }
     const bufferedAmount = Number(ws.bufferedAmount || 0);
     if (bufferedAmount > maxBufferedBytes) {
-      cleanupClient(client);
-      try {
-        ws.close(WS_CLOSE_TRY_AGAIN_LATER, 'Client backpressure limit exceeded');
-      } catch {
-        try {
-          ws.terminate();
-        } catch {
-          // Already closed.
-        }
-      }
-      return;
+      closeOverloadedClient(client, 'Client backpressure limit exceeded');
+      return false;
     }
     try {
       const payload = JSON.stringify(message);
@@ -199,8 +363,10 @@ export function createWebSocketHub({
           cleanupClient(client);
         }
       });
+      return true;
     } catch {
       cleanupClient(client);
+      return false;
     }
   }
 
@@ -235,7 +401,7 @@ export function createWebSocketHub({
     const message = buildBallMessage({
       matchId: client.matchId,
       ball: event.ball,
-      score: event.score ?? {},
+      score: formatScoreForWire(event.score ?? {}, { includeOverTotals: true }),
     });
     client.lastSentSeq = seq;
     sendJson(client, message);
@@ -296,6 +462,20 @@ export function createWebSocketHub({
     }
   }
 
+  function hasNewerBallAfter(list, startIndex, currentSeq) {
+    for (let i = startIndex; i < list.length; i += 1) {
+      const candidate = list[i]?.ball;
+      if (
+        candidate &&
+        Number.isSafeInteger(candidate.seq) &&
+        candidate.seq > currentSeq
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   async function handleConnection(ws, _req, { matchId, since, releaseConnection }) {
     const client = {
       ws,
@@ -305,6 +485,7 @@ export function createWebSocketHub({
       lastSentSeq: since,
       isAlive: true,
       closed: false,
+      wakeDrain: null,
       releaseConnection,
     };
 
@@ -342,44 +523,93 @@ export function createWebSocketHub({
     }
 
     const orderedReplay = [...replayEntries].sort((a, b) => a.ball.seq - b.ball.seq);
-    for (const entry of orderedReplay) {
-      if (client.closed || ws.readyState !== WebSocket.OPEN) {
+    for (let i = 0; i < orderedReplay.length; i += 1) {
+      if (client.closed || closing || ws.readyState !== WebSocket.OPEN) {
         cleanupClient(client);
         return;
       }
+      const entry = orderedReplay[i];
       const ball = entry?.ball;
       if (!ball || !Number.isSafeInteger(ball.seq) || ball.seq <= client.lastSentSeq) {
         continue;
       }
+
+      if (Number(ws.bufferedAmount || 0) >= softBufferedBytes) {
+        const canSend = await pauseForBackpressureIfNeeded(client);
+        if (!canSend || client.closed || closing || ws.readyState !== WebSocket.OPEN) {
+          cleanupClient(client);
+          return;
+        }
+      }
+      if (ball.seq <= client.lastSentSeq) {
+        continue;
+      }
+
+      // Compute includeOverTotals immediately before sending, after any await,
+      // using current remaining replay entries and live buffer state.
+      const hasMoreReplay = hasNewerBallAfter(orderedReplay, i + 1, ball.seq);
+      const hasBufferedLive = hasNewerBallAfter(client.buffer, 0, ball.seq);
+      const includeOverTotals = !hasMoreReplay && !hasBufferedLive;
+
       const message = buildBallMessage({
         matchId,
         ball,
-        score: entry?.score ?? {},
+        score: formatScoreForWire(entry?.score ?? {}, { includeOverTotals }),
       });
       client.lastSentSeq = ball.seq;
-      sendJson(client, message);
+      if (!sendJson(client, message)) {
+        return;
+      }
     }
 
-    // CRITICAL: Drain buffered live events and flip syncing = false synchronously
-    // with NO await between draining and switching to live mode.
-    const buffered = client.buffer.sort((a, b) => a.ball.seq - b.ball.seq);
-    client.buffer = [];
-
-    for (const event of buffered) {
-      if (client.closed || ws.readyState !== WebSocket.OPEN) {
+    // CRITICAL: Keep client.syncing = true throughout drain waits and buffered
+    // delivery. Drain in a loop until client.buffer is genuinely empty, then flip
+    // client.syncing = false synchronously with NO await between check and flip.
+    while (client.buffer.length > 0) {
+      if (client.closed || closing || ws.readyState !== WebSocket.OPEN) {
         cleanupClient(client);
         return;
       }
-      if (event.ball.seq <= client.lastSentSeq) {
-        continue;
+
+      const buffered = client.buffer.sort((a, b) => a.ball.seq - b.ball.seq);
+      client.buffer = [];
+
+      for (let i = 0; i < buffered.length; i += 1) {
+        if (client.closed || closing || ws.readyState !== WebSocket.OPEN) {
+          cleanupClient(client);
+          return;
+        }
+        const event = buffered[i];
+        const ball = event?.ball;
+        if (!ball || !Number.isSafeInteger(ball.seq) || ball.seq <= client.lastSentSeq) {
+          continue;
+        }
+
+        if (Number(ws.bufferedAmount || 0) >= softBufferedBytes) {
+          const canSend = await pauseForBackpressureIfNeeded(client);
+          if (!canSend || client.closed || closing || ws.readyState !== WebSocket.OPEN) {
+            cleanupClient(client);
+            return;
+          }
+        }
+        if (ball.seq <= client.lastSentSeq) {
+          continue;
+        }
+
+        const hasMoreInBatch = hasNewerBallAfter(buffered, i + 1, ball.seq);
+        const hasMoreInBuffer = hasNewerBallAfter(client.buffer, 0, ball.seq);
+        const includeOverTotals = !hasMoreInBatch && !hasMoreInBuffer;
+
+        const message = buildBallMessage({
+          matchId,
+          ball,
+          score: formatScoreForWire(event?.score ?? {}, { includeOverTotals }),
+        });
+        client.lastSentSeq = ball.seq;
+        if (!sendJson(client, message)) {
+          return;
+        }
       }
-      const message = buildBallMessage({
-        matchId,
-        ball: event.ball,
-        score: event.score ?? {},
-      });
-      client.lastSentSeq = event.ball.seq;
-      sendJson(client, message);
     }
 
     client.syncing = false;

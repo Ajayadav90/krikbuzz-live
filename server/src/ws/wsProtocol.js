@@ -72,6 +72,53 @@ export function isAllowedOrigin(originHeader, allowedOrigins = []) {
 }
 
 /**
+ * Projects a score snapshot for WebSocket wire transmission without mutating input.
+ * - Always omits `ordered_balls` and duplicate `innings[1/2].overs_breakdown`.
+ * - Preserves all scalar score and innings fields.
+ * - Includes `over_totals` only when `includeOverTotals` is true (final replay and live frames).
+ */
+export function formatScoreForWire(score, { includeOverTotals = true } = {}) {
+  if (!score || typeof score !== 'object' || Array.isArray(score)) {
+    return {};
+  }
+
+  const wireScore = {};
+  for (const [key, value] of Object.entries(score)) {
+    if (key === 'ordered_balls') {
+      continue;
+    }
+    if (key === 'over_totals') {
+      if (includeOverTotals) {
+        wireScore.over_totals = value;
+      }
+      continue;
+    }
+    if (key === 'innings') {
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        const nextInnings = {};
+        for (const [inningsKey, inningsValue] of Object.entries(value)) {
+          if (
+            inningsValue &&
+            typeof inningsValue === 'object' &&
+            !Array.isArray(inningsValue)
+          ) {
+            const { overs_breakdown: _omitted, ...inningsScalars } = inningsValue;
+            nextInnings[inningsKey] = inningsScalars;
+          } else {
+            nextInnings[inningsKey] = inningsValue;
+          }
+        }
+        wireScore.innings = nextInnings;
+      }
+      continue;
+    }
+    wireScore[key] = value;
+  }
+
+  return wireScore;
+}
+
+/**
  * Constructs the approved WebSocket ball message envelope.
  */
 export function buildBallMessage({ matchId, ball, score = {} }) {

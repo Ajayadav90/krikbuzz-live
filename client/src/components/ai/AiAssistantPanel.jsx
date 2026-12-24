@@ -158,7 +158,7 @@ export default function AiAssistantPanel({
                   <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
                     Question
                   </span>
-                  <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                  <span className="font-mono text-[10px] text-slate-400 tabular-nums">
                     {formatTimestamp(item.createdAt)}
                   </span>
                 </div>
@@ -206,7 +206,7 @@ export default function AiAssistantPanel({
               >
                 Your Question
               </label>
-              <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
                 {question.length}/{MAX_ASK_QUESTION_LENGTH}
               </span>
             </div>
@@ -229,7 +229,7 @@ export default function AiAssistantPanel({
           </div>
 
           <div className="flex items-center justify-between gap-3">
-            <span className="text-[11px] text-slate-500">
+            <span className="text-[11px] text-slate-400">
               10 questions / min · Powered by AI provider
             </span>
             <button

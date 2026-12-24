@@ -173,7 +173,7 @@ export default function PredictionPanel({
                     return (
                       <label
                         key={option.value}
-                        className={`relative flex min-h-[48px] cursor-pointer items-center justify-center gap-1 rounded-xl border px-1.5 py-2.5 text-center font-semibold transition-colors sm:gap-1.5 sm:px-2 ${
+                        className={`relative flex min-h-[48px] cursor-pointer items-center justify-center gap-1 rounded-xl border px-1.5 py-2.5 text-center font-semibold transition-colors has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-emerald-400 sm:gap-1.5 sm:px-2 ${
                           checked
                             ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100'
                             : 'border-slate-700 bg-slate-950/60 text-slate-300 hover:border-slate-500 hover:text-white'
@@ -252,7 +252,7 @@ export default function PredictionPanel({
               type="button"
               onClick={() => onRefreshPredictions?.()}
               disabled={predictionsLoading}
-              className="rounded-lg border border-slate-700 bg-slate-950/60 px-2.5 py-1 text-xs font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+              className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-50"
             >
               Refresh
             </button>

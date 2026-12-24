@@ -80,6 +80,7 @@ export default function MobileTabs({
               role="tab"
               id={`tab-${tab.id}`}
               aria-selected={isSelected}
+              aria-controls={`panel-${tab.id}`}
               tabIndex={isSelected ? 0 : -1}
               onClick={() => {
                 if (typeof onChange === 'function') {

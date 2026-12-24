@@ -207,7 +207,7 @@ export default function ScoreHero({
               key={label}
               className="rounded-xl border border-dashed border-slate-700/80 bg-slate-950/50 p-3"
             >
-              <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
+              <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
                 {label}
               </p>
               <p className="mt-1 font-mono text-xl font-semibold text-slate-400">

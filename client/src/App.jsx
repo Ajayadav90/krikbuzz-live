@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_MATCH_ID } from './config/env.js';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { useMatchSocket } from './hooks/useMatchSocket.js';
@@ -61,9 +61,31 @@ function getConnectionBanner({ status, error, hasScore, reconnect }) {
   return null;
 }
 
+function useIsDesktop() {
+  const [isDesktop, setIsDesktop] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return undefined;
+    }
+    const mediaQuery = window.matchMedia('(min-width: 1024px)');
+    setIsDesktop(mediaQuery.matches);
+    const handleChange = (event) => setIsDesktop(event.matches);
+    if (typeof mediaQuery.addEventListener === 'function') {
+      mediaQuery.addEventListener('change', handleChange);
+      return () => mediaQuery.removeEventListener('change', handleChange);
+    }
+    mediaQuery.addListener?.(handleChange);
+    return () => mediaQuery.removeListener?.(handleChange);
+  }, []);
+
+  return isDesktop;
+}
+
 function MatchWorkspace() {
   const [activeTab, setActiveTab] = useState('live');
   const [authModal, setAuthModal] = useState({ open: false, mode: 'login' });
+  const isDesktop = useIsDesktop();
   const matchId = DEFAULT_MATCH_ID;
 
   const { user, isAuthenticated, logout, sessionNotice, clearSessionNotice } = useAuth();
@@ -99,6 +121,14 @@ function MatchWorkspace() {
   };
 
   const isVisibleOnMobile = (tabId) => (activeTab === tabId ? 'block' : 'hidden');
+  const getPanelAriaProps = (tabId) =>
+    isDesktop
+      ? { id: `panel-${tabId}` }
+      : {
+          id: `panel-${tabId}`,
+          role: 'tabpanel',
+          'aria-labelledby': `tab-${tabId}`,
+        };
 
   return (
     <div className="flex min-h-dvh flex-col bg-slate-950 text-slate-100">
@@ -163,6 +193,7 @@ function MatchWorkspace() {
         <div className="mt-6 grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
           {/* Primary column: Live ball feed & over breakdown */}
           <div
+            {...getPanelAriaProps('live')}
             className={`${isVisibleOnMobile('live')} space-y-5 lg:col-span-7 lg:block`}
           >
             <BallFeed balls={balls} />
@@ -171,7 +202,10 @@ function MatchWorkspace() {
 
           {/* Secondary column: Predictions, Chat, and AI placeholders */}
           <div className="space-y-5 lg:col-span-5">
-            <div className={`${isVisibleOnMobile('predict')} space-y-5 lg:block`}>
+            <div
+              {...getPanelAriaProps('predict')}
+              className={`${isVisibleOnMobile('predict')} space-y-5 lg:block`}
+            >
               <PredictionPanel
                 status={status}
                 score={score}
@@ -199,7 +233,10 @@ function MatchWorkspace() {
               />
             </div>
 
-            <div className={`${isVisibleOnMobile('chat')} lg:block`}>
+            <div
+              {...getPanelAriaProps('chat')}
+              className={`${isVisibleOnMobile('chat')} lg:block`}
+            >
               <ChatPanel
                 messages={chat.messages}
                 historyLoading={chat.historyLoading}
@@ -218,7 +255,10 @@ function MatchWorkspace() {
               />
             </div>
 
-            <div className={`${isVisibleOnMobile('ai')} lg:block`}>
+            <div
+              {...getPanelAriaProps('ai')}
+              className={`${isVisibleOnMobile('ai')} lg:block`}
+            >
               <AiAssistantPanel
                 question={ai.question}
                 onQuestionChange={ai.setQuestion}
@@ -242,7 +282,7 @@ function MatchWorkspace() {
       </main>
 
       <footer className="border-t border-slate-800/80 bg-slate-950/80">
-        <div className="mx-auto flex max-w-7xl flex-col gap-1 px-4 py-4 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+        <div className="mx-auto flex max-w-7xl flex-col gap-1 px-4 py-4 text-xs text-slate-400 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <span>Krikbuzz Live — Live Cricket, Predictions, Chat &amp; AI</span>
           <span>Powered by real-time PostgreSQL &amp; WebSockets</span>
         </div>

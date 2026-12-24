@@ -49,6 +49,10 @@ export default function AuthModal({
 }) {
   const { login, signup, sessionNotice } = useAuth();
   const dialogRef = useRef(null);
+  const nameInputRef = useRef(null);
+  const emailInputRef = useRef(null);
+  const wasOpenRef = useRef(false);
+  const pendingFocusModeRef = useRef(null);
   const submittingRef = useRef(false);
   const titleId = useId();
   const nameId = useId();
@@ -73,17 +77,36 @@ export default function AuthModal({
     }
 
     if (isOpen) {
-      setMode(initialMode);
-      setFieldErrors({});
-      setServerError('');
-      setPassword('');
+      if (!wasOpenRef.current) {
+        wasOpenRef.current = true;
+        pendingFocusModeRef.current = initialMode;
+        setMode(initialMode);
+        setFieldErrors({});
+        setServerError('');
+        setPassword('');
+      }
       if (!dialog.open) {
         dialog.showModal();
       }
-    } else if (dialog.open) {
-      dialog.close();
+    } else {
+      wasOpenRef.current = false;
+      pendingFocusModeRef.current = null;
+      if (dialog.open) {
+        dialog.close();
+      }
     }
   }, [isOpen, initialMode]);
+
+  useEffect(() => {
+    if (!isOpen || !pendingFocusModeRef.current || mode !== pendingFocusModeRef.current) {
+      return;
+    }
+    const target = mode === 'signup' ? nameInputRef.current : emailInputRef.current;
+    if (target && !target.disabled && typeof target.focus === 'function') {
+      pendingFocusModeRef.current = null;
+      target.focus();
+    }
+  }, [isOpen, mode]);
 
   function handleModeSwitch(nextMode) {
     if (isSubmitting || nextMode === mode) {
@@ -188,7 +211,7 @@ export default function AuthModal({
             onClick={handleClose}
             disabled={isSubmitting}
             aria-label="Close authentication dialog"
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-700 bg-slate-950/60 text-slate-300 hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-700 bg-slate-950/60 text-slate-300 hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
           >
             <svg
               aria-hidden="true"
@@ -267,6 +290,7 @@ export default function AuthModal({
                 Name
               </label>
               <input
+                ref={nameInputRef}
                 id={nameId}
                 name="name"
                 type="text"
@@ -296,6 +320,7 @@ export default function AuthModal({
               Email
             </label>
             <input
+              ref={emailInputRef}
               id={emailId}
               name="email"
               type="email"

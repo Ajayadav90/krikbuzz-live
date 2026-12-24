@@ -35,7 +35,7 @@ export default function LeaderboardCard({
           type="button"
           onClick={() => onRefresh?.()}
           disabled={loading}
-          className="rounded-lg border border-slate-700 bg-slate-950/60 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+          className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-50"
         >
           Refresh
         </button>

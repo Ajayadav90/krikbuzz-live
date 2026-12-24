@@ -141,7 +141,7 @@ export default function ChatPanel({
             type="button"
             onClick={() => onRefreshHistory?.()}
             disabled={historyLoading}
-            className="rounded-lg border border-slate-700 bg-slate-950/60 px-2.5 py-1 text-xs font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+            className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-50"
           >
             Refresh
           </button>
@@ -192,7 +192,7 @@ export default function ChatPanel({
                     )}
                   </span>
                   {timeLabel !== '—' && (
-                    <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                    <span className="font-mono text-[10px] text-slate-400 tabular-nums">
                       {timeLabel}
                     </span>
                   )}
@@ -244,7 +244,7 @@ export default function ChatPanel({
               >
                 Message
               </label>
-              <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
                 {draft.length}/{MAX_CHAT_MESSAGE_LENGTH}
               </span>
             </div>
@@ -267,7 +267,7 @@ export default function ChatPanel({
           </div>
 
           <div className="flex items-center justify-between gap-3">
-            <span className="text-[11px] text-slate-500">
+            <span className="text-[11px] text-slate-400">
               AI moderated · 5 msgs / 10s
             </span>
             <button

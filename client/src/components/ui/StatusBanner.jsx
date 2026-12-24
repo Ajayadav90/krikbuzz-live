@@ -1,49 +1,42 @@
 const VARIANT_CONFIG = Object.freeze({
   loading: Object.freeze({
     role: 'status',
-    ariaLive: 'polite',
     containerClass: 'border-slate-700/80 bg-slate-900/90 text-slate-200',
     iconClass: 'text-slate-300',
     defaultTitle: 'Loading',
   }),
   connecting: Object.freeze({
     role: 'status',
-    ariaLive: 'polite',
     containerClass: 'border-sky-500/40 bg-sky-950/40 text-sky-100',
     iconClass: 'text-sky-300',
     defaultTitle: 'Connecting',
   }),
   success: Object.freeze({
     role: 'status',
-    ariaLive: 'polite',
     containerClass: 'border-emerald-500/40 bg-emerald-950/40 text-emerald-100',
     iconClass: 'text-emerald-300',
     defaultTitle: 'Ready',
   }),
   empty: Object.freeze({
     role: 'status',
-    ariaLive: 'polite',
     containerClass: 'border-slate-700/80 bg-slate-900/75 text-slate-200',
     iconClass: 'text-slate-400',
     defaultTitle: 'No data yet',
   }),
   warning: Object.freeze({
     role: 'alert',
-    ariaLive: 'assertive',
     containerClass: 'border-amber-500/45 bg-amber-950/40 text-amber-100',
     iconClass: 'text-amber-300',
     defaultTitle: 'Notice',
   }),
   offline: Object.freeze({
     role: 'alert',
-    ariaLive: 'assertive',
     containerClass: 'border-amber-500/45 bg-amber-950/40 text-amber-100',
     iconClass: 'text-amber-300',
     defaultTitle: 'Offline',
   }),
   error: Object.freeze({
     role: 'alert',
-    ariaLive: 'assertive',
     containerClass: 'border-rose-500/45 bg-rose-950/40 text-rose-100',
     iconClass: 'text-rose-300',
     defaultTitle: 'Something went wrong',
@@ -188,7 +181,6 @@ export default function StatusBanner({
   return (
     <div
       role={config.role}
-      aria-live={config.ariaLive}
       className={`flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between ${config.containerClass} ${className}`}
     >
       <div className="flex items-start gap-3">

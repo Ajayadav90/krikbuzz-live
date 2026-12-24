@@ -93,7 +93,7 @@ export default function BallFeed({ balls = [], maxVisible = 60 }) {
                       </span>
                     </div>
                     {timeLabel !== '—' && (
-                      <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                      <span className="font-mono text-[11px] text-slate-400 tabular-nums">
                         {timeLabel}
                       </span>
                     )}

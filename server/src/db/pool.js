@@ -12,7 +12,7 @@ export function createPool(databaseUrl, { logger = console } = {}) {
     connectionString: databaseUrl,
     max: 10,
     idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 5_000,
+    connectionTimeoutMillis: 15_000,
   });
 
   created.on('error', (err) => {

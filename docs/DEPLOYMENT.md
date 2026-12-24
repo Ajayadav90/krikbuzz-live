@@ -134,3 +134,24 @@ The current backend keeps the following state in process memory and is designed 
 - The demo **ball simulator** timer loop.
 
 Before scaling horizontally beyond one instance, replace these with shared infrastructure (e.g., Redis pub/sub and rate limiting, plus external/leader-elected simulation).
+
+## 9. Free Hosting Configuration (Render Free + Neon Free)
+
+A zero-cost setup requires no credit card and uses a Render Free Static Site (`client/`), a Render Free Web Service (`server/`), and Neon Free PostgreSQL.
+
+### Render Free Web Service
+
+- **Root Directory:** `server` · **Build:** `npm ci --omit=dev` · **Start:** `npm start`
+- **Health check path:** `/api/health` (does **not** query PostgreSQL, allowing Neon to scale to zero when idle)
+- **Recommended initial settings:**
+  - `WS_MAX_CONNECTIONS=150`
+  - `WS_MAX_CONNECTIONS_PER_IP=150`
+  - `TRUST_PROXY=false`
+  - `TRUSTED_PROXY_IPS=` *(leave empty initially)*
+- **Shared-IP limitation:** With `TRUST_PROXY=false` behind Render's reverse proxy, multiple visitors may share the proxy's peer IP. Raising `WS_MAX_CONNECTIONS_PER_IP` to match `WS_MAX_CONNECTIONS` avoids false `429` rejections for concurrent WebSocket viewers while remaining globally capped. However, HTTP per-IP rate limits (`signup`, `login`, `/ask`, `/summary`) remain shared across visitors behind the proxy (chat limiting uses authenticated `user_id` and is unaffected).
+- Do **not** blindly set `trust proxy: true` or trust arbitrary `X-Forwarded-For` / `CF-Connecting-IP` headers without first verifying the exact proxy trust boundary and header overwriting behavior in your deployed environment.
+
+### Neon Free PostgreSQL
+
+- **Connection string:** Set `DATABASE_URL` with `sslmode=verify-full` (no conflicting manual `ssl` object is passed to `pg.Pool`).
+- **Scale-to-zero wake-up:** Neon Free suspends inactive computes and the first connection after inactivity may take several seconds to wake. The backend pool uses `connectionTimeoutMillis: 15000` (15 seconds) while keeping `max: 10` and `idleTimeoutMillis: 30000` so idle clients release cleanly.

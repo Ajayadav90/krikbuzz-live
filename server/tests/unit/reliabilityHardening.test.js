@@ -422,6 +422,20 @@ describe('WebSocket connection limits, upgrade cleanup, and backpressure', () =>
 });
 
 describe('Database pool error handler', () => {
+  it('configures Neon-friendly pool timeout while preserving max and idle settings', async () => {
+    const pool = createPool('postgresql://dbuser:placeholder@localhost:5432/krikbuzz_live', {
+      logger: createSilentLogger(),
+    });
+
+    try {
+      assert.equal(pool.options.max, 10);
+      assert.equal(pool.options.idleTimeoutMillis, 30_000);
+      assert.equal(pool.options.connectionTimeoutMillis, 15_000);
+    } finally {
+      await pool.end();
+    }
+  });
+
   it('logs idle client error safely without throwing or exposing credentials', async () => {
     const logger = createSilentLogger();
     const secretUrl = 'postgresql://dbuser:supersecret@localhost:5432/krikbuzz_live';

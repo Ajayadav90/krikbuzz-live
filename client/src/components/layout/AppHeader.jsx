@@ -42,7 +42,7 @@ export default function AppHeader({
           {isAuthenticated && user ? (
             <div className="flex items-center gap-1.5 sm:gap-2">
               <span
-                className="inline-flex max-w-[5.5rem] items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-950/50 px-2 py-1.5 text-xs font-semibold text-emerald-200 sm:max-w-[12rem] sm:px-2.5 sm:text-sm"
+                className="inline-flex max-w-[4.5rem] items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-950/50 px-2 py-1.5 text-xs font-semibold text-emerald-200 sm:max-w-[12rem] sm:px-2.5 sm:text-sm"
                 title={user.name}
               >
                 <span

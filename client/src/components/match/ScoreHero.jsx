@@ -97,10 +97,10 @@ export default function ScoreHero({
 
           <h1
             id="match-overview-heading"
-            className="mt-1.5 text-xl font-bold tracking-tight text-white sm:text-2xl"
+            className="mt-1.5 break-words text-xl font-bold tracking-tight text-white sm:text-2xl"
           >
             Krikbuzz Match:{' '}
-            <span className="font-mono text-emerald-300">{matchId}</span>
+            <span className="break-all font-mono text-emerald-300">{matchId}</span>
           </h1>
         </div>
 
@@ -130,7 +130,7 @@ export default function ScoreHero({
                 </span>
               )}
             </div>
-            <div className="mt-1 flex items-baseline gap-3">
+            <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
               <span className="font-mono text-4xl font-extrabold tracking-tight text-white tabular-nums sm:text-5xl">
                 {viewModel.activeScore.total_runs}/{viewModel.activeScore.wickets}
               </span>

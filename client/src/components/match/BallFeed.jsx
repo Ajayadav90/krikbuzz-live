@@ -98,7 +98,7 @@ export default function BallFeed({ balls = [], maxVisible = 60 }) {
                       </span>
                     )}
                   </div>
-                  <p className="mt-1 text-sm leading-5 text-slate-200">{description}</p>
+                  <p className="mt-1 break-words text-sm leading-5 text-slate-200">{description}</p>
                 </div>
               </li>
             );

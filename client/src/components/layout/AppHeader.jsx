@@ -3,7 +3,6 @@
  * Displays brand identity, active match identifier, and real sign-in/account controls.
  */
 export default function AppHeader({
-  matchId = 'demo',
   user = null,
   isAuthenticated = false,
   onOpenAuth = null,
@@ -30,17 +29,9 @@ export default function AppHeader({
             </svg>
           </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="truncate text-sm font-bold tracking-tight text-white sm:text-lg">
-                Krikbuzz Live
-              </span>
-              <span className="hidden rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-300 sm:inline-block">
-                {matchId}
-              </span>
-            </div>
-            <p className="truncate font-mono text-[11px] text-slate-400 sm:hidden">
-              Match: {matchId}
-            </p>
+            <span className="block truncate text-sm font-bold tracking-tight text-white sm:text-lg">
+              Krikbuzz Live
+            </span>
             <p className="hidden truncate text-xs text-slate-400 sm:block">
               Real-time cricket scores, predictions &amp; AI
             </p>

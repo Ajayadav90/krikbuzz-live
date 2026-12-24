@@ -40,6 +40,31 @@ function getCurrentOverBalls(balls, score) {
     .sort((a, b) => a.seq - b.seq);
 }
 
+function getFirstInningsSummary(viewModel) {
+  if (!viewModel || viewModel.currentInnings !== 2) {
+    return null;
+  }
+  const inn1 = viewModel.inn1;
+  if (
+    !inn1 ||
+    !Number.isInteger(inn1.total_deliveries) ||
+    inn1.total_deliveries <= 0 ||
+    !Number.isInteger(inn1.total_runs) ||
+    inn1.total_runs < 0 ||
+    !Number.isInteger(inn1.wickets) ||
+    inn1.wickets < 0 ||
+    typeof inn1.overs !== 'string' ||
+    inn1.overs.trim().length === 0
+  ) {
+    return null;
+  }
+  return {
+    total_runs: inn1.total_runs,
+    wickets: inn1.wickets,
+    overs: inn1.overs.trim(),
+  };
+}
+
 /**
  * Primary scorecard hero displaying the authoritative backend score snapshot.
  * Never displays fabricated zeros before the first valid snapshot arrives.
@@ -57,6 +82,7 @@ export default function ScoreHero({
   const statusLabel = formatConnectionStatus(status);
   const currentOverBalls = getCurrentOverBalls(balls, score);
   const viewModel = getInningsViewModel(score);
+  const firstInningsSummary = getFirstInningsSummary(viewModel);
 
   return (
     <section
@@ -65,14 +91,9 @@ export default function ScoreHero({
     >
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="text-xs font-semibold uppercase tracking-wider text-emerald-300">
-              Match Center
-            </p>
-            <span className="rounded-md border border-slate-700 bg-slate-950/70 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-300">
-              {matchId}
-            </span>
-          </div>
+          <p className="text-xs font-semibold uppercase tracking-wider text-emerald-300">
+            Match Center
+          </p>
 
           <h1
             id="match-overview-heading"
@@ -117,8 +138,19 @@ export default function ScoreHero({
                 ({viewModel.activeScore.overs} ov)
               </span>
             </div>
+            {firstInningsSummary && (
+              <p className="mt-1.5 text-xs font-medium text-slate-400">
+                1st Innings:{' '}
+                <span className="font-mono font-semibold text-slate-200 tabular-nums">
+                  {firstInningsSummary.total_runs}/{firstInningsSummary.wickets}
+                </span>{' '}
+                <span className="font-mono text-slate-400 tabular-nums">
+                  ({firstInningsSummary.overs} ov)
+                </span>
+              </p>
+            )}
             {viewModel.target !== null && (
-              <p className="mt-1.5 text-xs font-medium text-slate-300">
+              <p className="mt-1 text-xs font-medium text-slate-300">
                 Target:{' '}
                 <span className="font-mono font-semibold text-emerald-300 tabular-nums">
                   {viewModel.target}
@@ -142,33 +174,30 @@ export default function ScoreHero({
             )}
           </div>
 
-          <div className="grid grid-cols-3 gap-2.5 sm:col-span-7">
-            <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-              <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
-                Run Rate
-              </p>
-              <p className="mt-1 font-mono text-lg font-bold text-emerald-300 tabular-nums">
-                {formatRunRate(viewModel.activeScore.run_rate)}
-              </p>
+          <div className="sm:col-span-7">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+                <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                  Run Rate
+                </p>
+                <p className="mt-1 font-mono text-lg font-bold text-emerald-300 tabular-nums">
+                  {formatRunRate(viewModel.activeScore.run_rate)}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+                <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                  Extras
+                </p>
+                <p className="mt-1 font-mono text-lg font-bold text-slate-100 tabular-nums">
+                  {Number.isInteger(viewModel.activeScore.extras)
+                    ? viewModel.activeScore.extras
+                    : '—'}
+                </p>
+              </div>
             </div>
-            <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-              <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
-                Extras
-              </p>
-              <p className="mt-1 font-mono text-lg font-bold text-slate-100 tabular-nums">
-                {Number.isInteger(viewModel.activeScore.extras)
-                  ? viewModel.activeScore.extras
-                  : '—'}
-              </p>
-            </div>
-            <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-              <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
-                Seq
-              </p>
-              <p className="mt-1 font-mono text-lg font-bold text-slate-300 tabular-nums">
-                #{lastSeq}
-              </p>
-            </div>
+            <p className="mt-2 text-right font-mono text-[11px] text-slate-400 tabular-nums">
+              Seq #{lastSeq}
+            </p>
           </div>
         </div>
       ) : (
@@ -190,19 +219,31 @@ export default function ScoreHero({
       )}
 
       {currentOverBalls.length > 0 && (
-        <div className="mt-4 flex items-center gap-2 overflow-x-auto border-t border-slate-800/80 pt-3">
-          {currentOverBalls.map((ball) => {
-            const meta = getEventMeta(ball.event_type, ball.runs);
-            return (
-              <span
-                key={ball.seq}
-                className={`inline-flex h-8 min-w-8 items-center justify-center rounded-full border px-2 font-mono text-xs font-bold ${meta.badgeClass}`}
-                title={`${formatBallNotation(ball.over_number, ball.ball_number)} — ${meta.label}`}
-              >
-                {meta.shortLabel}
-              </span>
-            );
-          })}
+        <div className="mt-4 border-t border-slate-800/80 pt-3">
+          <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-slate-400">
+            This Over
+          </p>
+          <ol
+            aria-label="Current over deliveries"
+            className="flex items-center gap-2 overflow-x-auto"
+          >
+            {currentOverBalls.map((ball) => {
+              const meta = getEventMeta(ball.event_type, ball.runs);
+              const notation = formatBallNotation(ball.over_number, ball.ball_number);
+              const accessibleLabel =
+                notation !== '—' ? `Ball ${notation}: ${meta.label}` : meta.label;
+              return (
+                <li
+                  key={ball.seq}
+                  aria-label={accessibleLabel}
+                  title={`${notation} — ${meta.label}`}
+                  className={`inline-flex h-8 min-w-8 shrink-0 items-center justify-center rounded-full border px-2 font-mono text-xs font-bold ${meta.badgeClass}`}
+                >
+                  <span aria-hidden="true">{meta.shortLabel}</span>
+                </li>
+              );
+            })}
+          </ol>
         </div>
       )}
     </section>

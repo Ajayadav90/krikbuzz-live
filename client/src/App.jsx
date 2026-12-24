@@ -111,7 +111,6 @@ function MatchWorkspace() {
 
       <div className="sticky top-0 z-30">
         <AppHeader
-          matchId={matchId}
           user={user}
           isAuthenticated={isAuthenticated}
           onOpenAuth={() => openAuthModal('login')}
@@ -133,7 +132,7 @@ function MatchWorkspace() {
         <div className="space-y-4">
           {sessionNotice && (
             <StatusBanner
-              variant="offline"
+              variant="warning"
               title="Session expired"
               message={sessionNotice}
               retryLabel="Sign in"

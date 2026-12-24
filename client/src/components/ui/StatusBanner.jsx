@@ -27,6 +27,13 @@ const VARIANT_CONFIG = Object.freeze({
     iconClass: 'text-slate-400',
     defaultTitle: 'No data yet',
   }),
+  warning: Object.freeze({
+    role: 'alert',
+    ariaLive: 'assertive',
+    containerClass: 'border-amber-500/45 bg-amber-950/40 text-amber-100',
+    iconClass: 'text-amber-300',
+    defaultTitle: 'Notice',
+  }),
   offline: Object.freeze({
     role: 'alert',
     ariaLive: 'assertive',
@@ -106,6 +113,25 @@ function BannerIcon({ variant, className }) {
     );
   }
 
+  if (variant === 'warning') {
+    return (
+      <svg
+        aria-hidden="true"
+        className={`h-5 w-5 shrink-0 ${className}`}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M12 9v4" />
+        <path d="M12 17h.01" />
+        <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" />
+      </svg>
+    );
+  }
+
   if (variant === 'offline') {
     return (
       <svg
@@ -146,7 +172,7 @@ function BannerIcon({ variant, className }) {
 
 /**
  * Accessible status feedback banner supporting loading, connecting, success,
- * empty, offline, and error states without relying on color alone.
+ * empty, warning, offline, and error states without relying on color alone.
  */
 export default function StatusBanner({
   variant = 'empty',

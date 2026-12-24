@@ -54,7 +54,10 @@ Vite reads `VITE_*` variables at **build time** (never put server secrets in `VI
    npm --prefix server run migrate
    ```
 
-   Migrations execute transactionally in lexicographic order and are recorded in `schema_migrations`, so re-running the command is idempotent. Migration `001_initial_schema.sql` seeds the `demo` match idempotently.
+   Migrations execute transactionally in lexicographic order and are recorded in `schema_migrations`, so re-running the command is idempotent:
+   - `001_initial_schema.sql` — creates the initial database tables, constraints, and indexes.
+   - `002_seed_demo_match.sql` — seeds the `demo` match idempotently.
+   - `003_prediction_scoring.sql` — adds prediction scoring metadata columns and consistency constraints.
 
 4. Use a separate `TEST_DATABASE_URL` for database-backed tests; never run tests against production data.
 

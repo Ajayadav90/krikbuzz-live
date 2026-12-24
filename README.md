@@ -30,7 +30,7 @@ Mobile-first real-time cricket application built with React, Node.js/Express, Po
 4. Run automated checks and build frontend:
    ```bash
    npm --prefix server test
-   node --test client/tests/matchState.test.js
+   node --test client/tests/matchState.test.js client/tests/phase951.test.js client/tests/phase103.test.js client/tests/phase104.test.js
    npm --prefix client run build
    ```
 5. Start locally (in separate terminals):

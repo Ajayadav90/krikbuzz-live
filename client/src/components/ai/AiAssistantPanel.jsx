@@ -71,7 +71,7 @@ export default function AiAssistantPanel({
     <section
       id="section-ai"
       aria-labelledby={headingId}
-      className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5 shadow-lg shadow-black/20"
+      className="scroll-mt-32 rounded-2xl border border-slate-800 bg-slate-900/75 p-5 shadow-lg shadow-black/20 lg:scroll-mt-20"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex items-start gap-2.5">
@@ -107,19 +107,7 @@ export default function AiAssistantPanel({
         Get match-grounded summaries and ask questions about the recorded score, overs, extras, and wickets.
       </p>
 
-      {/* Innings summary card */}
-      <div className="mt-4">
-        <InningsSummaryCard
-          selectedInnings={selectedInnings}
-          onSelectInnings={onSelectInnings}
-          summary={summary}
-          loading={summaryLoading}
-          error={summaryError}
-          onRefresh={onRefreshSummary}
-        />
-      </div>
-
-      {/* Q&A conversation history */}
+      {/* Q&A conversation & composer first so summary outages never bury interactive AI */}
       <div className="mt-4 border-t border-slate-800 pt-4">
         <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
           Ask About This Match
@@ -137,7 +125,7 @@ export default function AiAssistantPanel({
                   type="button"
                   disabled={isAsking || isCoolingDown}
                   onClick={() => onAsk?.(sample)}
-                  className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-left text-xs font-medium text-slate-200 transition-colors hover:border-sky-500/50 hover:text-sky-200 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex min-h-[40px] items-center rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-left text-xs font-medium text-slate-200 transition-colors hover:border-sky-500/50 hover:text-sky-200 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {sample}
                 </button>
@@ -245,6 +233,18 @@ export default function AiAssistantPanel({
             </button>
           </div>
         </form>
+      </div>
+
+      {/* Innings summary card */}
+      <div className="mt-4 border-t border-slate-800 pt-4">
+        <InningsSummaryCard
+          selectedInnings={selectedInnings}
+          onSelectInnings={onSelectInnings}
+          summary={summary}
+          loading={summaryLoading}
+          error={summaryError}
+          onRefresh={onRefreshSummary}
+        />
       </div>
     </section>
   );

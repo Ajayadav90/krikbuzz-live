@@ -4,6 +4,7 @@ import {
   PREDICTION_BUCKETS,
   getNextEligibleTarget,
 } from '../../hooks/usePredictions.js';
+import { getInningsViewModel } from '../../lib/matchState.js';
 import StatusBanner from '../ui/StatusBanner.jsx';
 
 /**
@@ -34,6 +35,8 @@ export default function PredictionPanel({
   const [selectedBucket, setSelectedBucket] = useState('6-10');
 
   const latestBall = Array.isArray(balls) && balls.length > 0 ? balls[0] : null;
+  const viewModel = useMemo(() => getInningsViewModel(score), [score]);
+  const isMatchComplete = Boolean(viewModel?.isMatchComplete);
   const target = useMemo(
     () => getNextEligibleTarget({ status, score, balls }),
     [status, score, balls]
@@ -76,7 +79,7 @@ export default function PredictionPanel({
     <section
       id="section-predict"
       aria-labelledby={headingId}
-      className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5 shadow-lg shadow-black/20"
+      className="scroll-mt-32 rounded-2xl border border-slate-800 bg-slate-900/75 p-5 shadow-lg shadow-black/20 lg:scroll-mt-20"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
@@ -118,9 +121,11 @@ export default function PredictionPanel({
       {!target ? (
         <div className="mt-4 space-y-3">
           <div className="rounded-xl border border-dashed border-slate-700/80 bg-slate-950/40 p-4 text-sm text-slate-400">
-            {status === 'connected'
-              ? 'No upcoming eligible over is currently available for predictions.'
-              : 'Waiting for live match state to determine the next eligible over.'}
+            {isMatchComplete
+              ? 'Match completed — predictions are closed.'
+              : status === 'connected'
+                ? 'No upcoming eligible over is currently available for predictions.'
+                : 'Waiting for live match state to determine the next eligible over.'}
           </div>
           {submitError && (
             <StatusBanner

@@ -238,7 +238,7 @@ export default function AuthModal({
             aria-pressed={!isSignup}
             onClick={() => handleModeSwitch('login')}
             disabled={isSubmitting}
-            className={`min-h-[40px] rounded-lg px-3 py-2 text-sm font-semibold transition-colors ${
+            className={`min-h-[40px] whitespace-nowrap rounded-lg px-2 py-2 text-xs font-semibold transition-colors sm:px-3 sm:text-sm ${
               !isSignup
                 ? 'bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-500/40'
                 : 'text-slate-400 hover:text-slate-100'
@@ -251,7 +251,7 @@ export default function AuthModal({
             aria-pressed={isSignup}
             onClick={() => handleModeSwitch('signup')}
             disabled={isSubmitting}
-            className={`min-h-[40px] rounded-lg px-3 py-2 text-sm font-semibold transition-colors ${
+            className={`min-h-[40px] whitespace-nowrap rounded-lg px-2 py-2 text-xs font-semibold transition-colors sm:px-3 sm:text-sm ${
               isSignup
                 ? 'bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-500/40'
                 : 'text-slate-400 hover:text-slate-100'

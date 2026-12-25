@@ -82,6 +82,11 @@ function useIsDesktop() {
   return isDesktop;
 }
 
+const QUICK_SECTION_IDS = Object.freeze({
+  predict: 'section-predict',
+  ai: 'section-ai',
+});
+
 function MatchWorkspace() {
   const [activeTab, setActiveTab] = useState('live');
   const [authModal, setAuthModal] = useState({ open: false, mode: 'login' });
@@ -118,6 +123,40 @@ function MatchWorkspace() {
 
   const closeAuthModal = () => {
     setAuthModal((prev) => ({ ...prev, open: false }));
+  };
+
+  const handleNavigateSection = (tabId) => {
+    const targetId = QUICK_SECTION_IDS[tabId];
+    if (!targetId) {
+      return;
+    }
+    if (!isDesktop) {
+      setActiveTab(tabId);
+    }
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const behavior = prefersReducedMotion ? 'auto' : 'smooth';
+
+    const scrollToTarget = () => {
+      const targetEl = document.getElementById(targetId);
+      if (targetEl && typeof targetEl.scrollIntoView === 'function') {
+        targetEl.scrollIntoView({ behavior, block: 'start' });
+      }
+    };
+
+    if (
+      !isDesktop &&
+      typeof window !== 'undefined' &&
+      typeof window.requestAnimationFrame === 'function'
+    ) {
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(scrollToTarget);
+      });
+    } else {
+      scrollToTarget();
+    }
   };
 
   const isVisibleOnMobile = (tabId) => (activeTab === tabId ? 'block' : 'hidden');
@@ -178,6 +217,7 @@ function MatchWorkspace() {
             balls={balls}
             status={status}
             lastSeq={lastSeq}
+            onNavigateSection={handleNavigateSection}
           />
           {banner && (
             <StatusBanner
@@ -200,7 +240,7 @@ function MatchWorkspace() {
             <OverBreakdown score={score} />
           </div>
 
-          {/* Secondary column: Predictions, Chat, and AI placeholders */}
+          {/* Secondary column: Predictions, Leaderboard, Chat, and AI Assistant */}
           <div className="space-y-5 lg:col-span-5">
             <div
               {...getPanelAriaProps('predict')}

@@ -66,7 +66,7 @@ export default function MobileTabs({
       <div
         role="tablist"
         aria-label="Match view tabs"
-        className="mx-auto flex max-w-7xl flex-nowrap items-stretch overflow-x-auto px-2"
+        className="mx-auto flex max-w-7xl flex-nowrap items-stretch overflow-x-auto px-2 py-1"
       >
         {tabs.map((tab, index) => {
           const isSelected = tab.id === activeTab;
@@ -88,7 +88,7 @@ export default function MobileTabs({
                 }
               }}
               onKeyDown={(event) => handleKeyDown(event, index)}
-              className={`kb-tab flex min-h-[48px] flex-1 shrink-0 items-center justify-center whitespace-nowrap px-4 py-3 text-sm font-semibold transition-colors ${
+              className={`kb-tab flex min-h-[48px] flex-1 shrink-0 items-center justify-center whitespace-nowrap px-4 py-3 text-sm font-semibold transition-colors focus-visible:outline-offset-[-2px] ${
                 isSelected
                   ? 'text-emerald-300'
                   : 'text-slate-400 hover:text-slate-100'

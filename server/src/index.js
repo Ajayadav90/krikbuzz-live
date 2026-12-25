@@ -9,6 +9,7 @@ import { createAiAssistantService } from './services/aiAssistantService.js';
 import { createInningsSummaryService } from './services/inningsSummaryService.js';
 import { createModerationProvider } from './ai/moderationProvider.js';
 import { createAssistantProvider } from './ai/assistantProvider.js';
+import { createCommentaryService } from './services/commentaryService.js';
 import { createOverSettlementHandler } from './services/overSettlementHandler.js';
 import { createApp } from './app.js';
 import { buildChatMessage } from './ws/wsProtocol.js';
@@ -37,6 +38,7 @@ let inningsSummaryService;
 let liveEngine = null;
 let wsHub = null;
 let handleOverSettlement = null;
+let commentaryService = null;
 
 if (env.databaseUrl) {
   const pool = initPool(env.databaseUrl);
@@ -49,10 +51,14 @@ if (env.databaseUrl) {
   });
   liveEngine = createLiveEngine({
     pool,
+    loopDemo: true,
+    onRoundStarted: (event) => wsHub?.broadcastMatchEvent(event.matchId, { type: 'round', ...event }),
     onBallPersisted: async (event) => {
       if (wsHub) {
         wsHub.broadcastBall(event);
       }
+      // AI enrichment is deliberately independent of realtime ball delivery.
+      void commentaryService?.enrich(event);
       if (handleOverSettlement) {
         await handleOverSettlement(event);
       }
@@ -101,6 +107,11 @@ if (env.databaseUrl) {
     trustedProxyIps: env.trustedProxyIps,
     logger: console,
   });
+  commentaryService = createCommentaryService({
+    provider: assistantProvider,
+    matchQueries: liveEngine.matchQueries,
+    broadcast: (matchId, message) => wsHub.broadcastMatchEvent(matchId, message),
+  });
   handleOverSettlement = createOverSettlementHandler({
     predictionService,
     broadcastEvent: (matchId, message) => wsHub.broadcastMatchEvent(matchId, message),
@@ -112,6 +123,8 @@ const app = createApp({
   env,
   dbHealthCheck: checkDatabaseConnection,
   authService,
+  matchService: liveEngine?.matchService,
+  startSimulation: liveEngine?.startSimulation,
   predictionService,
   chatService,
   aiAssistantService,
@@ -135,6 +148,7 @@ const shutdown = createGracefulShutdown({
 
 function requestShutdown(signal, options) {
   shuttingDown = true;
+  commentaryService?.stop();
   return shutdown(signal, options);
 }
 

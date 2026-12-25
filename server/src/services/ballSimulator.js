@@ -180,6 +180,8 @@ export function generateDelivery({ rng = Math.random, wickets = 0 } = {}) {
 export function createBallSimulator({
   matchService,
   intervalMs = DEFAULT_INTERVAL_MS,
+  loopMatchId = null,
+  onRoundStarted = () => {},
   rng = Math.random,
   logger = console,
 } = {}) {
@@ -202,13 +204,13 @@ export function createBallSimulator({
 
   const activeSimulators = new Map();
 
-  function scheduleNextTick(entry) {
+  function scheduleNextTick(entry, delayMs = intervalMs) {
     if (entry.stopping || activeSimulators.get(entry.matchId) !== entry) {
       return;
     }
     entry.timer = setTimeout(() => {
       runTick(entry);
-    }, intervalMs);
+    }, delayMs);
   }
 
   function runTick(entry) {
@@ -219,26 +221,38 @@ export function createBallSimulator({
     }
 
     const tickPromise = (async () => {
+      const tickStarted = Date.now();
       try {
         if (entry.lastWickets === null) {
           const state = await matchService.getMatchState(entry.matchId);
           if (entry.stopping) {
             return;
           }
-          if (isMatchTerminalStatus(state?.match?.status) || isScoreCompleted(state?.score)) {
+          if (entry.matchId === loopMatchId && state?.match?.status === 'completed') {
+            await matchService.restartDemoRound();
+            if (entry.stopping) return;
+            entry.lastWickets = 0;
+          } else if (isMatchTerminalStatus(state?.match?.status) || isScoreCompleted(state?.score)) {
             entry.stopping = true;
             if (activeSimulators.get(entry.matchId) === entry) {
               activeSimulators.delete(entry.matchId);
             }
             return;
           }
-          entry.lastWickets = extractCurrentInningsWickets(state?.score);
+          if (entry.lastWickets === null) entry.lastWickets = extractCurrentInningsWickets(state?.score);
         }
 
         const delivery = generateDelivery({ rng, wickets: entry.lastWickets });
         const result = await matchService.recordBall(entry.matchId, delivery);
 
         if (result?.score) {
+          if (isScoreCompleted(result.score) && entry.matchId === loopMatchId) {
+            // The final delivery has been persisted, broadcast and settled before rollover.
+            const nextRound = await matchService.restartDemoRound();
+            if (nextRound) onRoundStarted({ matchId: entry.matchId, roundNumber: nextRound.round_number, lastSeq: result.ball.seq });
+            entry.lastWickets = 0;
+            return;
+          }
           if (isScoreCompleted(result.score)) {
             entry.stopping = true;
             if (activeSimulators.get(entry.matchId) === entry) {
@@ -251,7 +265,10 @@ export function createBallSimulator({
       } catch (err) {
         const code = err?.code || 'SIMULATOR_TICK_ERROR';
         logger.error(`[ballSimulator] Tick failed for match ${entry.matchId}: ${code}`);
-        if (err?.statusCode === 409) {
+        if (err?.statusCode === 409 && entry.matchId === loopMatchId) {
+          // Reload authoritative round status on next tick (e.g. after a transient rollover failure).
+          entry.lastWickets = null;
+        } else if (err?.statusCode === 409) {
           entry.stopping = true;
           if (activeSimulators.get(entry.matchId) === entry) {
             activeSimulators.delete(entry.matchId);
@@ -260,7 +277,8 @@ export function createBallSimulator({
       } finally {
         entry.inFlightPromise = null;
         if (!entry.stopping && activeSimulators.get(entry.matchId) === entry) {
-          scheduleNextTick(entry);
+          // Compensate for persistence duration without overlapping ticks.
+          scheduleNextTick(entry, Math.max(0, intervalMs - (Date.now() - tickStarted)));
         }
       }
     })();

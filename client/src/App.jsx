@@ -103,13 +103,22 @@ function MatchWorkspace() {
   const chatEventRef = useRef(chat.appendLiveMessage);
   chatEventRef.current = chat.appendLiveMessage;
 
-  const { status, score, balls, lastSeq, error, reconnect } = useMatchSocket(
+  const { status, score, balls, lastSeq, roundNumber, error, reconnect } = useMatchSocket(
     matchId,
     {
       onLeaderboardEvent: (event) => leaderboardEventRef.current?.(event),
       onChatEvent: (event) => chatEventRef.current?.(event),
     }
   );
+  const previousRound = useRef(roundNumber);
+  useEffect(() => {
+    if (previousRound.current === roundNumber) return;
+    previousRound.current = roundNumber;
+    predictions.refreshMyPredictions();
+    predictions.refreshLeaderboard();
+    ai.refreshSummary();
+  }, [roundNumber, predictions.refreshMyPredictions, predictions.refreshLeaderboard, ai.refreshSummary]);
+
   const banner = getConnectionBanner({
     status,
     error,
@@ -211,14 +220,17 @@ function MatchWorkspace() {
               }}
             />
           )}
-          <ScoreHero
-            matchId={matchId}
-            score={score}
-            balls={balls}
-            status={status}
-            lastSeq={lastSeq}
-            onNavigateSection={handleNavigateSection}
-          />
+          <div className={activeTab === 'live' ? 'block' : 'hidden lg:block'}>
+            <ScoreHero
+              matchId={matchId}
+              score={score}
+              balls={balls}
+              status={status}
+              lastSeq={lastSeq}
+              roundNumber={roundNumber}
+              onNavigateSection={handleNavigateSection}
+            />
+          </div>
           {banner && (
             <StatusBanner
               variant={banner.variant}
@@ -250,6 +262,7 @@ function MatchWorkspace() {
                 status={status}
                 score={score}
                 balls={balls}
+                roundNumber={roundNumber}
                 isAuthenticated={isAuthenticated}
                 onOpenAuth={() => openAuthModal('login')}
                 myPredictions={predictions.myPredictions}

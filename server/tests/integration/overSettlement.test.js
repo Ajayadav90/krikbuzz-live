@@ -39,11 +39,14 @@ function createIntegratedMockDb() {
   const db = {
     async query(sql, params = []) {
       const normalized = sql.trim().replace(/\s+/g, ' ');
-      if (normalized.includes('FROM matches WHERE id = $1')) {
+      if (normalized.includes('AND round_number >= COALESCE(')) {
+        return { rows: balls.filter(b => b.match_id === params[0]).sort((a,b) => a.seq-b.seq).map(b => ({ ...b })) };
+      }
+      if (normalized.includes('FROM matches WHERE id = $1') && !normalized.includes('(SELECT round_number FROM matches')) {
         const m = matches.get(params[0]);
         return { rows: m ? [{ ...m }] : [] };
       }
-      if (normalized.includes('FROM balls WHERE match_id = $1 ORDER BY seq ASC')) {
+      if ((normalized.includes('FROM balls WHERE match_id = $1 ORDER BY seq ASC') || normalized.includes('FROM balls WHERE match_id = $1 AND round_number ='))) {
         return {
           rows: balls
             .filter((b) => b.match_id === params[0])
@@ -135,7 +138,7 @@ function createIntegratedMockDb() {
               .sort((a, b) => b.seq - a.seq)[0];
             return { rows: latest ? [{ innings: latest.innings, over_number: latest.over_number }] : [] };
           }
-          if (normalized.includes('FROM balls WHERE match_id = $1 ORDER BY seq ASC')) {
+          if ((normalized.includes('FROM balls WHERE match_id = $1 ORDER BY seq ASC') || normalized.includes('FROM balls WHERE match_id = $1 AND round_number ='))) {
             return {
               rows: balls
                 .filter((b) => b.match_id === params[0])

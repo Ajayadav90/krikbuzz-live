@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -541,7 +542,7 @@ describe('Process fatal error handling & failsafe termination', () => {
     `;
 
     const child = spawn(process.execPath, ['--input-type=module', '-e', script], {
-      cwd: process.cwd().endsWith('server') ? `${process.cwd()}\\..` : process.cwd(),
+      cwd: fileURLToPath(new URL('../../../', import.meta.url)),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let stderr = '';
@@ -582,7 +583,7 @@ describe('Process fatal error handling & failsafe termination', () => {
     `;
 
     const child = spawn(process.execPath, ['--input-type=module', '-e', script], {
-      cwd: process.cwd().endsWith('server') ? `${process.cwd()}\\..` : process.cwd(),
+      cwd: fileURLToPath(new URL('../../../', import.meta.url)),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let stdout = '';

@@ -145,7 +145,7 @@ export function createInningsSummaryService({
       return buildNotStartedSummary(context);
     }
 
-    const cacheKey = `${validMatchId}:${innings}`;
+    const cacheKey = `${validMatchId}:${matchState.match?.round_number ?? 1}:${innings}`;
     const now = nowFn();
     const cached = summaryCache.get(cacheKey, now);
 

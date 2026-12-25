@@ -96,6 +96,43 @@ describe('Phase 12.4.4 discoverability & UX polish', () => {
     assert.doesNotMatch(withoutActions, /Ask AI/);
   });
 
+  it('shows the active demo round and exactly one pair of navigation actions', async () => {
+    const ScoreHero = await loadComponent('components/match/ScoreHero.jsx');
+    const html = renderToStaticMarkup(
+      React.createElement(ScoreHero, {
+        matchId: 'demo', score: null, balls: [], status: 'connected',
+        lastSeq: 154, roundNumber: 2, onNavigateSection: () => {},
+      })
+    );
+    assert.match(html, /Demo round 2/);
+    assert.equal((html.match(/Predict Over/g) ?? []).length, 1);
+    assert.equal((html.match(/Ask AI/g) ?? []).length, 1);
+  });
+
+  it('allows the same over in a new round and ignores prior-round prediction rows', async () => {
+    const PredictionPanel = await loadComponent('components/predictions/PredictionPanel.jsx');
+    const props = {
+      status: 'connected', score: null, balls: [], roundNumber: 2,
+      isAuthenticated: true, predictionsLoading: false, predictionsError: '',
+      isSubmitting: false, submitError: '', submitSuccess: '',
+    };
+    const old = { id: 'old', round_number: 1, innings: 1, over_number: 0, bucket: '0-5' };
+    const current = { ...old, id: 'current', round_number: 2 };
+    const fresh = renderToStaticMarkup(React.createElement(PredictionPanel, {
+      ...props, myPredictions: [old],
+    }));
+    assert.match(fresh, /Lock in /);
+    assert.doesNotMatch(fresh, /You predicted/);
+    assert.match(fresh, /You have not submitted any predictions/);
+
+    const alreadyPredicted = renderToStaticMarkup(React.createElement(PredictionPanel, {
+      ...props, myPredictions: [old, current],
+    }));
+    assert.match(alreadyPredicted, /You predicted/);
+    assert.doesNotMatch(alreadyPredicted, /Lock in /);
+    assert.equal((alreadyPredicted.match(/Pending/g) ?? []).length, 1);
+  });
+
   it('wires App.jsx quick actions through existing activeTab state with prefers-reduced-motion and removes stale comment', async () => {
     const appSource = await readFile(path.join(CLIENT_SRC, 'App.jsx'), 'utf8');
     assert.match(appSource, /predict:\s*'section-predict'/);

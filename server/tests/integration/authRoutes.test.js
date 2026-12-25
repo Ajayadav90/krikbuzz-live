@@ -74,7 +74,7 @@ describe('auth API routes', () => {
         id: '550e8400-e29b-41d4-a716-446655440000',
         name: 'Virat Kohli',
         email: 'virat@example.com',
-        role: 'user',
+        role: 'fan',
       });
       assert.equal('password' in res.body.user, false);
       assert.equal('password_hash' in res.body.user, false);
@@ -83,7 +83,7 @@ describe('auth API routes', () => {
       const claims = verifyAccessToken(res.body.token, jwtConfig);
       assert.equal(claims.sub, res.body.user.id);
       assert.equal(claims.email, res.body.user.email);
-      assert.equal(claims.role, 'user');
+      assert.equal(claims.role, 'fan');
     });
 
     it('returns 400 VALIDATION_ERROR for invalid signup payloads without leaking password', async () => {

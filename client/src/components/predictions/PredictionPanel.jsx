@@ -17,6 +17,7 @@ export default function PredictionPanel({
   status,
   score,
   balls,
+  roundNumber = 1,
   isAuthenticated,
   onOpenAuth,
   myPredictions,
@@ -42,19 +43,25 @@ export default function PredictionPanel({
     [status, score, balls]
   );
 
+  const roundPredictions = useMemo(
+    () => Array.isArray(myPredictions)
+      ? myPredictions.filter((p) => (p.round_number ?? 1) === roundNumber)
+      : [],
+    [myPredictions, roundNumber]
+  );
+
   const existingForTarget = useMemo(() => {
-    if (!target || !isAuthenticated || !Array.isArray(myPredictions)) {
+    if (!target || !isAuthenticated) {
       return null;
     }
     return (
-      myPredictions.find(
-        (p) =>
-          p.innings === target.innings && p.over_number === target.over
+      roundPredictions.find(
+        (p) => p.innings === target.innings && p.over_number === target.over
       ) || null
     );
-  }, [target, isAuthenticated, myPredictions]);
+  }, [target, isAuthenticated, roundPredictions]);
 
-  const targetKey = target ? `${target.innings}:${target.over}` : 'none';
+  const targetKey = target ? `${roundNumber}:${target.innings}:${target.over}` : 'none';
   useEffect(() => {
     // Clear stale "Saved" banner when the target over advances, but preserve
     // any rejection error (e.g. 409 race) and the user's selected bucket draft.
@@ -122,7 +129,7 @@ export default function PredictionPanel({
         <div className="mt-4 space-y-3">
           <div className="rounded-xl border border-dashed border-slate-700/80 bg-slate-950/40 p-4 text-sm text-slate-400">
             {isMatchComplete
-              ? 'Match completed — predictions are closed.'
+              ? 'Match completed — predictions are closed. Predictions reopen when the next demo round starts.'
               : status === 'connected'
                 ? 'No upcoming eligible over is currently available for predictions.'
                 : 'Waiting for live match state to determine the next eligible over.'}
@@ -273,7 +280,7 @@ export default function PredictionPanel({
               onRetry={() => onRefreshPredictions?.()}
               className="mt-3"
             />
-          ) : myPredictions.length === 0 ? (
+          ) : roundPredictions.length === 0 ? (
             <p className="mt-3 rounded-xl border border-dashed border-slate-700/80 bg-slate-950/40 p-3 text-center text-xs text-slate-400">
               You have not submitted any predictions for this match yet.
             </p>
@@ -282,7 +289,7 @@ export default function PredictionPanel({
               aria-label="Your prediction history"
               className="mt-3 max-h-60 space-y-2 overflow-y-auto pr-1"
             >
-              {[...myPredictions].reverse().map((p) => {
+              {[...roundPredictions].reverse().map((p) => {
                 const isScored = p.scored_at !== null && p.scored_at !== undefined;
                 return (
                   <li

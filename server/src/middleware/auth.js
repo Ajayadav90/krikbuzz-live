@@ -1,7 +1,7 @@
 import { AppError } from '../utils/errors.js';
 import { verifyAccessToken } from '../utils/jwt.js';
 
-export const ALLOWED_ROLES = Object.freeze(['user', 'admin', 'scorer']);
+export const ALLOWED_ROLES = Object.freeze(['fan', 'user', 'admin', 'scorer']);
 const ALLOWED_ROLE_SET = new Set(ALLOWED_ROLES);
 
 function extractBearerToken(authorizationHeader) {

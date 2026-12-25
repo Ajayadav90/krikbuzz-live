@@ -1,0 +1,66 @@
+# Krikbuzz Live — architecture
+
+## System diagram
+
+```mermaid
+flowchart LR
+  Fan[React mobile-first client] -->|HTTPS REST /api| API[Express API]
+  Fan <-->|WSS /ws?matchId=demo&since=seq| Hub[Native WebSocket hub]
+  Sim[Single demo simulator] --> Tx[Ball transaction + cricket rules]
+  API --> DB[(PostgreSQL / Neon)]
+  Tx --> DB
+  Tx -->|after commit| Hub
+  Tx --> Settlement[Over settlement]
+  Settlement --> DB
+  Settlement --> Hub
+  Tx -.-> Commentary[Async outcome commentary]
+  Commentary --> AI[Gemini]
+  Commentary --> DB
+  Commentary --> Hub
+  API -->|validated intent and moderation| AI
+```
+
+The deployment has one Render Web Service for Express, simulator and WebSocket hub, a separate Render Static Site for the Vite bundle, and Neon PostgreSQL. No Redis, queues or extra runtime dependencies are required at the current scale.
+
+## Persistent data and invariants
+
+| Table | Important fields and invariants |
+|---|---|
+| users | UUID, unique email, password hash, role (fan/admin; legacy user/scorer accepted by auth) |
+| matches | Stable ID (`demo`), title, status, current round_number |
+| balls | match_id, globally increasing seq per match, round_number, innings, over_number, ball_number, event_type, runs, extras, total_runs, commentary, commentary_source; unique (match_id, seq) |
+| predictions | user_id, match_id, round_number, innings, over_number, bucket, points and scoring metadata; unique per fan per round/innings/over |
+| chat_messages | match/user reference, moderated text, creation timestamp |
+| schema_migrations | Applied migration filenames; prevents rerunning SQL |
+
+Two innings follow stored deliveries. Wides and no-balls count toward total runs but not legal overs; wickets and successful chase determine the end of a round. Run rate uses legal delivery count. Over numbers are zero-indexed in the API, displayed one-indexed in the UI. The simulator restarts a completed demo round automatically, retaining all old balls and predictions; only the active round contributes to the scoreboard, and global sequence IDs never reset. Leaderboard points accumulate across demo rounds. Historical rows remain replayable.
+
+## Realtime and recovery
+
+1. Simulator derives the next legal position and inserts a ball in a PostgreSQL transaction. A `FOR UPDATE` lock on the match serializes ball writers and prediction submissions. Score snapshot is computed from the committed round.
+2. The committed ball is sent immediately to the room. Over settlement follows; asynchronous commentary never gates ball delivery.
+3. A reconnecting browser supplies its last applied global sequence. The hub registers a replaying client, reads history in ascending order, reconstructs round-local score snapshots, queues live events during replay, skips duplicates and drains the queue before switching to live. Backpressure, heartbeat and connection caps protect the process; a disconnected viewer can reconnect with the cursor.
+4. New browser sessions use `GET /api/matches/demo/state` (active round score, recent feed, lastSeq), then connect with the returned cursor. This avoids fetching years of history just to show the current board. `GET /api/matches/:id/balls?since=N` remains the lossless history endpoint.
+5. A round notification clears the current score and feed without resetting the cursor. A ball's round_number also handles reconnect across a boundary.
+
+## Prediction and chat correctness
+
+The same parent row lock prevents accepting a prediction concurrently with the first delivery of its over. Server validation rejects duplicates, started/previous overs, ineligible innings and terminal matches. Database uniqueness is the final constraint. Six legal balls (or an innings-ending partial over) trigger idempotent settlement: exact/adjacent/other gives 10/3/0. Unscored rows alone are updated, and a leaderboard event follows.
+
+Chat uses Bearer JWT, validation, a bounded per-user limiter (5 submissions/10 seconds), and configured moderation. Abuse returns 422, moderation outage returns 503 rather than admitting unmoderated text. Approved messages are persisted before fan-out. Auth uses bcrypt hashes and signed JWTs; signup assigns fan and never accepts client-selected admin.
+
+## AI trust boundary
+
+- Commentary starts with a deterministic event line on the committed ball. A nonblocking Gemini call receives only the delivery event, bat runs and extras. Equal outcomes share a bounded generated-line cache; a successful result updates that sequence and emits a separate commentary event. Invalid numeric claims, timeout or provider failure keep the factual fallback. A generated line is not a full match narrative; semantic model output still needs live quality checks.
+- For Ask, the LLM classifies into a fixed supported intent or UNKNOWN; the server builds the response using recorded state and statistics. No model-generated numbers are returned. Player identities and batting scorecards are not recorded, so a named/top player question must be refused, not guessed.
+- Gemini moderation and innings summary also use bounded provider operations. Mock mode is explicitly selectable for local tests, never a silent substitute for production Gemini.
+
+## Trade-offs / 100,000 fans
+
+The first bottlenecks would be a single event loop, socket memory/network egress, replay queries and fan-out. Rate limiter state and simulator timers are process-local; adding instances today would duplicate simulation and lose cross-process fan-out. For scale, separate a single/leader-elected simulator, commit events to durable storage, use Redis pub/sub for cross-instance broadcast (not the source of replay truth), shared rate limiting, bounded replay batches or snapshot checkpoints, and load-balance WebSocket connections. Measure delivery p95/p99, reconnect backlog, DB write/lock latency, per-instance socket count, egress and CPU. Redis/G1 is not implemented.
+
+At three-second cadence continuous operation produces about 28,800 deliveries per day. Retaining every delivery grows storage indefinitely. Monitor DB storage/compute quota and hosting uptime; do not silently truncate history to fit free plans. Free-service sleeping or quota exhaustion can break always-live behavior; the deployed service must be measured.
+
+## Verification
+
+See README for the current contract coverage and reproducible isolated PostgreSQL + 50-client test. Local results are not evidence of public internet latency or production Gemini availability.

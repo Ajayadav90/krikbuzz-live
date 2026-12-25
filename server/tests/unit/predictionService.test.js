@@ -99,7 +99,7 @@ function createSharedMockDb({
     async query(sql, params = []) {
       const normalized = sql.trim().replace(/\s+/g, ' ');
 
-      if (normalized.includes('FROM matches WHERE id = $1')) {
+      if (normalized.includes('FROM matches WHERE id = $1') && !normalized.includes('(SELECT round_number FROM matches')) {
         const match = matchMap.get(params[0]);
         return { rows: match ? [{ ...match }] : [] };
       }
@@ -181,7 +181,7 @@ function createSharedMockDb({
             return { rows: latest ? [{ innings: latest.innings, over_number: latest.over_number }] : [] };
           }
 
-          if (normalized.includes('FROM balls WHERE match_id = $1 ORDER BY seq ASC')) {
+          if ((normalized.includes('FROM balls WHERE match_id = $1 ORDER BY seq ASC') || normalized.includes('FROM balls WHERE match_id = $1 AND round_number ='))) {
             return {
               rows: ballRows
                 .filter((b) => b.match_id === params[0])

@@ -1,5 +1,7 @@
 import { Router } from 'express';
-import { createRequireAuth } from '../middleware/auth.js';
+import { z } from 'zod';
+import { matchIdParamSchema } from '../validators/matchFeatureSchemas.js';
+import { createRequireAuth, requireRole } from '../middleware/auth.js';
 import { createMatchFeatureController } from '../controllers/matchFeatureController.js';
 import {
   DEFAULT_MAX_TRACKED_KEYS,
@@ -22,6 +24,8 @@ export const DEFAULT_SUMMARY_RATE_WINDOW_MS = DEFAULT_RATE_WINDOW_MS;
  * - GET  /:id/summary          (public, when inningsSummaryService is wired)
  */
 export function createMatchRouter({
+  matchService = null,
+  startSimulation = null,
   predictionService = null,
   chatService = null,
   aiAssistantService = null,
@@ -42,8 +46,33 @@ export function createMatchRouter({
     inningsSummaryService,
   });
 
-  const needsAuth = Boolean(predictionService || chatService);
+  const needsAuth = Boolean(predictionService || chatService || startSimulation);
   const authMiddleware = needsAuth ? (requireAuth ?? createRequireAuth({ jwtConfig })) : null;
+
+  if (matchService) {
+    router.get('/', async (_req, res) => {
+      res.json({ matches: await matchService.listMatches() });
+    });
+    router.get('/:id/balls', async (req, res) => {
+      const id = matchIdParamSchema.parse(req.params.id);
+      const since = z.string().regex(/^\d+$/).transform(Number)
+        .refine(Number.isSafeInteger).parse(req.query.since ?? '0');
+      await matchService.getMatch(id);
+      res.json({ balls: await matchService.getBallsAfterSeq(id, since) });
+    });
+    router.get('/:id/state', async (req, res) => {
+      const id = matchIdParamSchema.parse(req.params.id);
+      const state = await matchService.getMatchState(id);
+      const { ordered_balls: _history, ...score } = state.score;
+      res.json({ match: state.match, score, balls: state.balls.slice(-60), lastSeq: state.lastSeq });
+    });
+  }
+  if (startSimulation) {
+    router.post('/:id/simulate', authMiddleware, requireRole('admin'), async (req, res) => {
+      const id = matchIdParamSchema.parse(req.params.id);
+      res.status(200).json(await startSimulation(id));
+    });
+  }
 
   if (predictionService) {
     router.post('/:id/predictions', authMiddleware, controller.submitPrediction);

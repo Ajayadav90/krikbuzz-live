@@ -11,10 +11,10 @@ const TERMINAL_MATCH_STATUS_SET = new Set(['completed', 'abandoned']);
 const MAX_SMALLINT = 32767;
 
 const PREDICTION_COLUMNS =
-  'id, match_id, user_id, innings, over_number, bucket, points, scored_at, actual_runs, actual_bucket, created_at';
+  'id, match_id, user_id, innings, over_number, bucket, points, scored_at, actual_runs, actual_bucket, created_at, round_number';
 
 const LOCK_MATCH_FOR_UPDATE_SQL = `
-  SELECT id, status
+  SELECT id, status, round_number
   FROM matches
   WHERE id = $1
   FOR UPDATE
@@ -23,20 +23,20 @@ const LOCK_MATCH_FOR_UPDATE_SQL = `
 const GET_BALL_STATE_ROWS_SQL = `
   SELECT seq, innings, over_number, ball_number, runs, extras, total_runs, event_type
   FROM balls
-  WHERE match_id = $1
+  WHERE match_id = $1 AND round_number = (SELECT round_number FROM matches WHERE id = $1)
   ORDER BY seq ASC
 `;
 
 const INSERT_PREDICTION_SQL = `
-  INSERT INTO predictions (user_id, match_id, innings, over_number, bucket)
-  VALUES ($1, $2, $3, $4, $5)
+  INSERT INTO predictions (user_id, match_id, innings, over_number, bucket, round_number)
+  VALUES ($1, $2, $3, $4, $5, (SELECT round_number FROM matches WHERE id = $2))
   RETURNING ${PREDICTION_COLUMNS}
 `;
 
 const GET_USER_PREDICTIONS_SQL = `
   SELECT ${PREDICTION_COLUMNS}
   FROM predictions
-  WHERE match_id = $1 AND user_id = $2
+  WHERE match_id = $1 AND user_id = $2 AND round_number = (SELECT round_number FROM matches WHERE id = $1)
   ORDER BY innings ASC, over_number ASC, created_at ASC
 `;
 
@@ -73,6 +73,7 @@ const SETTLE_OVER_PREDICTIONS_SQL = `
   WHERE match_id = $1
     AND innings = $2
     AND over_number = $3
+    AND round_number = (SELECT round_number FROM matches WHERE id = $1)
     AND scored_at IS NULL
   RETURNING ${PREDICTION_COLUMNS}
 `;

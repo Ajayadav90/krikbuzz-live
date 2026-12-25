@@ -30,6 +30,8 @@ function createShuttingDownResult(match = null) {
 export function createLiveEngine({
   pool,
   intervalMs = DEFAULT_INTERVAL_MS,
+  loopDemo = false,
+  onRoundStarted = () => {},
   onBallPersisted = () => {},
   rng,
   logger = console,
@@ -51,6 +53,8 @@ export function createLiveEngine({
   const simulator = createBallSimulatorFn({
     matchService,
     intervalMs,
+    loopMatchId: loopDemo ? DEMO_MATCH_ID : null,
+    onRoundStarted,
     rng,
     logger,
   });
@@ -79,6 +83,11 @@ export function createLiveEngine({
         return createShuttingDownResult(existingMatch);
       }
 
+      if (loopDemo && existingMatch.status === 'completed') {
+        const match = await matchService.restartDemoRound() ?? await matchService.getMatch(DEMO_MATCH_ID);
+        if (stopping) return createShuttingDownResult(match);
+        return { match, startResult: simulator.start(DEMO_MATCH_ID) };
+      }
       if (TERMINAL_MATCH_STATUSES.has(existingMatch?.status)) {
         return {
           match: existingMatch,
@@ -107,6 +116,18 @@ export function createLiveEngine({
         startupPromise = null;
       }
     }
+  }
+
+  async function startSimulation(matchId) {
+    if (stopping) return { started: false, matchId, reason: 'shutting_down' };
+    if (matchId === DEMO_MATCH_ID) return (await startDemoMatch()).startResult;
+    const match = await matchService.getMatch(matchId);
+    if (TERMINAL_MATCH_STATUSES.has(match.status)) {
+      return { started: false, matchId, reason: `match_${match.status}` };
+    }
+    await matchService.setMatchStatus(matchId, 'live');
+    if (stopping) return { started: false, matchId, reason: 'shutting_down' };
+    return simulator.start(matchId);
   }
 
   /**
@@ -143,6 +164,7 @@ export function createLiveEngine({
     matchService,
     simulator,
     startDemoMatch,
+    startSimulation,
     stop,
     isStopping,
   };

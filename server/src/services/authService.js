@@ -2,7 +2,7 @@ import { AppError } from '../utils/errors.js';
 import { hashPassword, verifyPassword } from '../utils/password.js';
 import { signAccessToken } from '../utils/jwt.js';
 
-const DEFAULT_USER_ROLE = 'user';
+const DEFAULT_USER_ROLE = 'fan';
 const INVALID_CREDENTIALS_MESSAGE = 'Invalid email or password';
 const GENERIC_DATABASE_ERROR_MESSAGE = 'Unable to process request';
 
@@ -53,7 +53,7 @@ export function createAuthService({
 
   /**
    * Registers a new user from validated { name, email, password } input.
-   * Always assigns the server-enforced 'user' role and returns a safe user object.
+   * Always assigns the server-enforced 'fan' role and returns a safe user object.
    */
   async function signup({ name, email, password }) {
     const normalizedName = typeof name === 'string' ? name.trim() : '';

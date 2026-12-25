@@ -83,7 +83,7 @@ describe('parseEnv', () => {
   it('validates WS_MAX_CONNECTIONS and WS_MAX_CONNECTIONS_PER_IP defaults and bounds', () => {
     const defaults = parseEnv({});
     assert.equal(defaults.wsMaxConnections, 500);
-    assert.equal(defaults.wsMaxConnectionsPerIp, 10);
+    assert.equal(defaults.wsMaxConnectionsPerIp, 100);
 
     const custom = parseEnv({
       WS_MAX_CONNECTIONS: '250',

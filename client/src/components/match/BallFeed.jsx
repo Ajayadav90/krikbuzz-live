@@ -98,7 +98,7 @@ export default function BallFeed({ balls = [], maxVisible = 60 }) {
                       </span>
                     )}
                   </div>
-                  <p className="mt-1 break-words text-sm leading-5 text-slate-200">{description}</p>
+                  <p className="mt-1 break-words text-sm leading-5 text-slate-200">{description}{ball.commentary_source === 'gemini' && <span className="ml-2 text-[10px] font-medium text-sky-300">AI</span>}</p>
                 </div>
               </li>
             );

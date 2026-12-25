@@ -75,6 +75,7 @@ export default function ScoreHero({
   balls = [],
   status,
   lastSeq = 0,
+  roundNumber = 1,
   onNavigateSection = null,
 }) {
   const badgeClass =
@@ -93,7 +94,7 @@ export default function ScoreHero({
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <p className="text-xs font-semibold uppercase tracking-wider text-emerald-300">
-            Match Center
+            Match Center · Demo round {roundNumber}
           </p>
 
           <h1

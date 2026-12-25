@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { apiRequest } from '../lib/apiClient.js';
 import { DEFAULT_MATCH_ID, buildWsUrl } from '../config/env.js';
 
 export const MAX_RECENT_BALLS = 60;
@@ -111,7 +112,8 @@ export function reduceBallEvent(state, message, maxRecentBalls = MAX_RECENT_BALL
     };
   }
 
-  const nextBalls = [message.ball, ...balls].slice(0, maxRecentBalls);
+  const isNewRound = (message.ball.round_number ?? 1) !== (balls[0]?.round_number ?? 1);
+  const nextBalls = [message.ball, ...(isNewRound ? [] : balls)].slice(0, maxRecentBalls);
   return {
     accepted: true,
     reason: 'ok',
@@ -163,6 +165,7 @@ export function useMatchSocket(
   const [score, setScore] = useState(null);
   const [balls, setBalls] = useState([]);
   const [lastSeq, setLastSeq] = useState(0);
+  const [roundNumber, setRoundNumber] = useState(1);
   const [error, setError] = useState(null);
   const [retryCount, setRetryCount] = useState(0);
 
@@ -180,12 +183,14 @@ export function useMatchSocket(
     let reconnectTimer = null;
     let generation = 0;
     let attempt = 0;
+    const bootstrapController = new AbortController();
 
     // Reset state cleanly when matchId changes.
     matchStateRef.current = { lastSeq: 0, score: null, balls: [] };
     setScore(null);
     setBalls([]);
     setLastSeq(0);
+    setRoundNumber(1);
     setError(null);
     setRetryCount(0);
 
@@ -320,6 +325,23 @@ export function useMatchSocket(
           return;
         }
 
+        if (message.type === 'round' && message.matchId === normalizedMatchId &&
+            Number.isInteger(message.roundNumber) && message.lastSeq === matchStateRef.current.lastSeq &&
+            message.roundNumber > (matchStateRef.current.balls[0]?.round_number ?? 1)) {
+          matchStateRef.current = { ...matchStateRef.current, balls: [], score: null };
+          setScore(null);
+          setBalls([]);
+          setRoundNumber(message.roundNumber);
+          return;
+        }
+        if (message.type === 'commentary' && message.matchId === normalizedMatchId &&
+            Number.isSafeInteger(message.seq) && typeof message.commentary === 'string') {
+          const updated = matchStateRef.current.balls.map(ball => ball.seq === message.seq
+            ? { ...ball, commentary: message.commentary, commentary_source: message.source } : ball);
+          matchStateRef.current = { ...matchStateRef.current, balls: updated };
+          setBalls(updated);
+          return;
+        }
         if (message.type !== 'ball') {
           return;
         }
@@ -344,6 +366,7 @@ export function useMatchSocket(
         setScore(result.state.score);
         setBalls(result.state.balls);
         setLastSeq(result.state.lastSeq);
+        setRoundNumber(message.ball.round_number ?? 1);
       };
 
       socket.onerror = () => {
@@ -405,10 +428,27 @@ export function useMatchSocket(
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
 
-    connect(false);
+    // New viewers get the current scorecard and cursor. Reconnects always use
+    // the last processed sequence to receive every missed delivery in order.
+    const bootstrapTimeout = setTimeout(() => bootstrapController.abort(), 20000);
+    apiRequest(`/api/matches/${encodeURIComponent(normalizedMatchId)}/state`, { signal: bootstrapController.signal })
+      .then(data => {
+        if (disposed || generation !== 0 || !Number.isSafeInteger(data?.lastSeq) || !Array.isArray(data.balls)) return;
+        const recent = [...data.balls].reverse().slice(0, maxRecentBalls);
+        const initialScore = recent.length ? data.score : null;
+        matchStateRef.current = { lastSeq: data.lastSeq, balls: recent, score: initialScore };
+        setLastSeq(data.lastSeq);
+        setBalls(recent);
+        setScore(initialScore);
+        setRoundNumber(data.match?.round_number ?? 1);
+      })
+      .catch(() => { /* Older backend or cold start: fall back to contract replay. */ })
+      .finally(() => { clearTimeout(bootstrapTimeout); if (!disposed && generation === 0) connect(false); });
 
     return () => {
       disposed = true;
+      clearTimeout(bootstrapTimeout);
+      bootstrapController.abort();
       manualReconnectRef.current = null;
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
@@ -426,6 +466,7 @@ export function useMatchSocket(
     score,
     balls,
     lastSeq,
+    roundNumber,
     error,
     retryCount,
     reconnect,

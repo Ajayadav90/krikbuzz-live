@@ -2,7 +2,7 @@ import { normalizeAnswerText } from './assistantPolicy.js';
 import { buildNotStartedSummary } from './inningsSummaryPolicy.js';
 
 const UNAVAILABLE_DETAIL_PATTERN =
-  /\b(player|batsman|batter|bowler|captain|umpire|team|squad|venue|stadium|pitch|toss|weather|speed|mph|km\/h|kph|injury)\b/i;
+  /\b(top scorer|highest scorer|leading scorer|player|batsman|batter|bowler|captain|umpire|team|squad|venue|stadium|pitch|toss|weather|speed|mph|km\/h|kph|injury)\b/i;
 
 /**
  * Deterministic, dependency-free assistant provider for tests and offline
@@ -174,6 +174,7 @@ export function createMockAssistantProvider() {
   return {
     providerName: 'mock',
     answerQuestion,
+    commentOnBall: async ({ event_type, runs, extras }) => `${event_type.replaceAll('_', ' ')} — ${runs} bat runs and ${extras} extras.`,
     summarizeInnings,
   };
 }

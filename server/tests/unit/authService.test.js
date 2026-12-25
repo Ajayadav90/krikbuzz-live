@@ -20,7 +20,7 @@ describe('authService', () => {
   });
 
   describe('signup', () => {
-    it('hashes password, normalizes email, forces role "user", and returns only safe fields', async () => {
+    it('hashes password, normalizes email, forces role "fan", and returns only safe fields', async () => {
       const captured = [];
       const db = {
         async query(sql, params) {
@@ -55,7 +55,7 @@ describe('authService', () => {
       const [storedName, storedEmail, storedHash, storedRole] = captured[0].params;
       assert.equal(storedName, 'Virat Kohli');
       assert.equal(storedEmail, 'virat@example.com');
-      assert.equal(storedRole, 'user');
+      assert.equal(storedRole, 'fan');
       assert.notEqual(storedHash, plain);
       assert.match(storedHash, /^\$2[ab]\$12\$/);
       assert.equal(await verifyPassword(plain, storedHash), true);
@@ -64,7 +64,7 @@ describe('authService', () => {
         id: '550e8400-e29b-41d4-a716-446655440000',
         name: 'Virat Kohli',
         email: 'virat@example.com',
-        role: 'user',
+        role: 'fan',
       });
       assert.equal('password_hash' in user, false);
     });

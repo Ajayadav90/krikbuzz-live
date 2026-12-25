@@ -159,8 +159,8 @@ describe('createRequireAuth middleware', () => {
 });
 
 describe('requireRole middleware', () => {
-  it('supports user, admin, and scorer roles and rejects invalid configuration', () => {
-    assert.deepEqual(ALLOWED_ROLES, ['user', 'admin', 'scorer']);
+  it('supports fan, legacy user, admin, and scorer roles and rejects invalid configuration', () => {
+    assert.deepEqual(ALLOWED_ROLES, ['fan', 'user', 'admin', 'scorer']);
     assert.throws(() => requireRole(), /at least one allowed role/);
     assert.throws(() => requireRole('superadmin'), /Unsupported role/);
   });

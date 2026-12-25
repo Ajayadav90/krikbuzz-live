@@ -103,7 +103,7 @@ export function createAiAssistantService({
 
     let rawAnswer;
     try {
-      rawAnswer = await assistantProvider.answerQuestion({
+      rawAnswer = await (assistantProvider.answerGroundedQuestion ?? assistantProvider.answerQuestion)({
         context,
         question: validQuestion,
       });

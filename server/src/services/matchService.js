@@ -116,10 +116,21 @@ export function createMatchService({
       throw AppError.badRequest('since must be a non-negative safe integer');
     }
     const allBalls = await runQuerySafely(
-      () => queries.getBallsForMatch(id),
+      () => queries.getReplayWindow ? queries.getReplayWindow(id, sinceSeq) : queries.getBallsForMatch(id),
       'Unable to load match balls'
     );
-    return computeScoreSnapshotsFn(allBalls, sinceSeq);
+    // Each round is independent for cricket scoring; seq is continuous for replay.
+    const results = [];
+    let group = [];
+    for (const ball of allBalls) {
+      if (group.length && (group[0].round_number ?? 1) !== (ball.round_number ?? 1)) {
+        results.push(...computeScoreSnapshotsFn(group, sinceSeq));
+        group = [];
+      }
+      group.push(ball);
+    }
+    results.push(...computeScoreSnapshotsFn(group, sinceSeq));
+    return results;
   }
 
   /**
@@ -129,7 +140,8 @@ export function createMatchService({
   async function getMatchState(matchId) {
     const match = await getMatch(matchId);
     const balls = await runQuerySafely(
-      () => queries.getBallsForMatch(match.id),
+      () => match.round_number !== undefined && queries.getRoundBalls
+        ? queries.getRoundBalls(match.id, match.round_number) : queries.getBallsForMatch(match.id),
       'Unable to load match balls'
     );
     const score = computeScoreFn(balls);
@@ -138,6 +150,7 @@ export function createMatchService({
       match,
       score,
       balls: score.ordered_balls,
+      lastSeq: score.last_seq || (match.round_number > 1 ? await queries.getLastSeqBeforeRound(match.id, match.round_number) : 0),
     };
   }
 
@@ -185,7 +198,8 @@ export function createMatchService({
     );
 
     const balls = await runQuerySafely(
-      () => queries.getBallsForMatch(ball.match_id),
+      () => ball.round_number !== undefined && queries.getRoundBalls
+        ? queries.getRoundBalls(ball.match_id, ball.round_number) : queries.getBallsForMatch(ball.match_id),
       'Unable to load match balls'
     );
     const score = computeScoreFn(balls);
@@ -214,5 +228,6 @@ export function createMatchService({
     getMatchState,
     setMatchStatus,
     recordBall,
+    restartDemoRound: async () => runQuerySafely(() => queries.restartDemoRound(), 'Unable to restart demo'),
   };
 }

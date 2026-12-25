@@ -132,7 +132,7 @@ const envSchema = z.object({
   TRUST_PROXY: trustProxySchema,
   TRUSTED_PROXY_IPS: trustedProxyIpsSchema,
   WS_MAX_CONNECTIONS: z.coerce.number().int().min(1).max(50_000).default(500),
-  WS_MAX_CONNECTIONS_PER_IP: z.coerce.number().int().min(1).max(10_000).default(10),
+  WS_MAX_CONNECTIONS_PER_IP: z.coerce.number().int().min(1).max(10_000).default(100),
   JWT_SECRET: z.string().trim().optional(),
   JWT_EXPIRES_IN: z
     .string()

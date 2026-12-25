@@ -16,6 +16,8 @@ export function createApp({
   env,
   dbHealthCheck,
   authService,
+  matchService,
+  startSimulation,
   predictionService,
   chatService,
   aiAssistantService,
@@ -84,10 +86,12 @@ export function createApp({
     );
   }
 
-  if (predictionService || chatService || aiAssistantService || inningsSummaryService) {
+  if (matchService || startSimulation || predictionService || chatService || aiAssistantService || inningsSummaryService) {
     app.use(
       '/api/matches',
       createMatchRouter({
+        matchService,
+        startSimulation,
         predictionService: predictionService ?? null,
         chatService: chatService ?? null,
         aiAssistantService: aiAssistantService ?? null,

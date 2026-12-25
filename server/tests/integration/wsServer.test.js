@@ -48,6 +48,9 @@ function createInMemoryMatchDb({
       const normalized = sql.trim().replace(/\s+/g, ' ');
       queriesSeen.push({ sql: normalized, params });
 
+      if (normalized.includes('AND round_number >= COALESCE(')) {
+        return { rows: ballRows.filter(b => b.match_id === params[0]).sort((a,b) => a.seq-b.seq).map(b => ({ ...b })) };
+      }
       if (normalized.includes('FROM matches WHERE id = $1')) {
         const m = matchMap.get(params[0]);
         return { rows: m ? [{ ...m }] : [] };
@@ -60,7 +63,7 @@ function createInMemoryMatchDb({
             .map((b) => ({ ...b })),
         };
       }
-      if (normalized.includes('FROM balls WHERE match_id = $1 ORDER BY seq ASC')) {
+      if ((normalized.includes('FROM balls WHERE match_id = $1 ORDER BY seq ASC') || normalized.includes('FROM balls WHERE match_id = $1 AND round_number ='))) {
         return {
           rows: ballRows
             .filter((b) => b.match_id === params[0])
@@ -81,7 +84,7 @@ function createInMemoryMatchDb({
             const m = matchMap.get(params[0]);
             return { rows: m ? [{ id: m.id, status: m.status }] : [] };
           }
-          if (normalized.includes('FROM balls WHERE match_id = $1 ORDER BY seq ASC')) {
+          if ((normalized.includes('FROM balls WHERE match_id = $1 ORDER BY seq ASC') || normalized.includes('FROM balls WHERE match_id = $1 AND round_number ='))) {
             return {
               rows: ballRows
                 .filter((b) => b.match_id === params[0])
@@ -266,11 +269,11 @@ describe('wsServer integration', () => {
 
       // Confirm single consistent ordered history query was used per replay connection.
       const replayQueries = mock.queriesSeen.filter((q) =>
-        q.sql.includes('FROM balls WHERE match_id = $1 ORDER BY seq ASC')
+        q.sql.includes('AND round_number >= COALESCE(')
       );
       assert.equal(replayQueries.length, 2);
-      assert.deepEqual(replayQueries[0].params, ['demo']);
-      assert.deepEqual(replayQueries[1].params, ['demo']);
+      assert.deepEqual(replayQueries[0].params, ['demo', 0]);
+      assert.deepEqual(replayQueries[1].params, ['demo', 1]);
 
       cAll.ws.close();
       cSince.ws.close();

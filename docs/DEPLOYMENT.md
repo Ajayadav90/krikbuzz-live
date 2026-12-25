@@ -1,12 +1,12 @@
 # Krikbuzz Live — Deployment Guide
 
-> **Status note:** This guide prepares Krikbuzz Live for production deployment. No cloud deployment has been executed or verified against a remote hosting environment as part of Phase 9.4.
+> **Status note:** This guide prepares Krikbuzz Live for production deployment. No cloud deployment has been executed or verified against a remote hosting environment as part of this release review.
 
 ## 1. Runtime Requirements
 
 - **Node.js:** `>= 20` (`server/package.json` `engines.node`; verified locally on Node `v24.11.0`)
 - **npm:** Bundled with Node.js (verified locally on npm `11.6.1`)
-- **PostgreSQL:** Modern supported PostgreSQL release (verified locally on PostgreSQL `17.11`)
+- **PostgreSQL:** Modern supported PostgreSQL release (the release contract was tested with isolated PostgreSQL; verify your hosted version)
 - **Process model:** Single backend Node.js process (see [Section 8](#8-single-instance-limitations))
 
 No additional runtime dependencies or build tools are required for the backend.
@@ -29,7 +29,7 @@ Use `server/.env.example` and `client/.env.example` as templates. Never commit r
 | `TRUST_PROXY` | No | `false` | `false` (directly exposed) or non-negative integer hop count (`0`, `1`, `2`, ...) |
 | `TRUSTED_PROXY_IPS` | When `TRUST_PROXY > 0` | *(empty)* | Comma-separated exact IPv4/IPv6 addresses or CIDR ranges of authorized reverse proxies. Empty trusts **zero** proxies |
 | `WS_MAX_CONNECTIONS` | No | `500` | Global concurrent WebSocket connection cap (`1`–`50000`) |
-| `WS_MAX_CONNECTIONS_PER_IP` | No | `10` | Per-IP concurrent WebSocket connection cap (`1`–`10000`) |
+| `WS_MAX_CONNECTIONS_PER_IP` | No | `100` | Per-IP concurrent WebSocket connection cap (`1`–`10000`) |
 | `AI_PROVIDER` | No | `gemini` | `gemini` or `mock` (never silently falls back from `gemini` to `mock`) |
 | `ALLOW_MOCK_AI_IN_PRODUCTION` | No | `false` | Must be explicitly set to `true` to allow `AI_PROVIDER=mock` when `NODE_ENV=production` |
 | `GEMINI_API_KEY` | Recommended for `gemini` | *(none)* | If missing in `gemini` mode, startup logs a warning and `/ask`, `/summary`, and chat moderation fail closed with HTTP `503` |
@@ -58,6 +58,7 @@ Vite reads `VITE_*` variables at **build time** (never put server secrets in `VI
    - `001_initial_schema.sql` — creates the initial database tables, constraints, and indexes.
    - `002_seed_demo_match.sql` — seeds the `demo` match idempotently.
    - `003_prediction_scoring.sql` — adds prediction scoring metadata columns and consistency constraints.
+   - `004_demo_rounds_and_fan_role.sql` — adds round-aware predictions/balls, commentary source and fan role; retains existing history.
 
 4. Use a separate `TEST_DATABASE_URL` for database-backed tests; never run tests against production data.
 
@@ -74,7 +75,7 @@ npm --prefix server start
 Startup behavior:
 - Environment variables are validated immediately before creating the DB pool or binding the port; invalid configuration exits non-zero without printing secret values.
 - Safe non-fatal warnings are logged at startup when `GEMINI_API_KEY` is missing, `AI_PROVIDER=mock` is active, `TRUST_PROXY`/`TRUSTED_PROXY_IPS` are mismatched, `WS_MAX_CONNECTIONS_PER_IP > WS_MAX_CONNECTIONS`, or production `CORS_ORIGIN` includes `http://`.
-- If the `demo` match is already `completed` or `abandoned`, startup skips the ball simulator and still serves historical API/WebSocket data.
+- If the `demo` match is already `completed`, startup advances to a fresh round with the same ID and global sequence. An explicitly abandoned match remains terminal.
 - `SIGINT` and `SIGTERM` trigger idempotent graceful shutdown (simulator -> WebSocket hub with code `1001` -> HTTP server -> PostgreSQL pool). Unhandled rejections/exceptions trigger fatal shutdown with a bounded failsafe timeout and exit code `1`.
 
 ### Frontend
@@ -137,12 +138,12 @@ Before scaling horizontally beyond one instance, replace these with shared infra
 
 ## 9. Free Hosting Configuration (Render Free + Neon Free)
 
-A zero-cost setup requires no credit card and uses a Render Free Static Site (`client/`), a Render Free Web Service (`server/`), and Neon Free PostgreSQL.
+The proposed free-tier setup uses a Render Free Static Site (`client/`), a Render Free Web Service (`server/`), and Neon Free PostgreSQL.
 
 ### Render Free Web Service
 
-- **Root Directory:** `server` · **Build:** `npm ci --omit=dev` · **Start:** `npm start`
-- **Health check path:** `/api/health` (does **not** query PostgreSQL, allowing Neon to scale to zero when idle)
+- **Root Directory:** `server` · **Build:** `npm ci --omit=dev` · **Start:** `npm run migrate && npm start`
+- **Health check path:** `/health` (checks PostgreSQL readiness); `/api/health` is the exact contest liveness endpoint.
 - **Recommended initial settings:**
   - `WS_MAX_CONNECTIONS=150`
   - `WS_MAX_CONNECTIONS_PER_IP=150`
@@ -155,3 +156,22 @@ A zero-cost setup requires no credit card and uses a Render Free Static Site (`c
 
 - **Connection string:** Set `DATABASE_URL` with `sslmode=verify-full` (no conflicting manual `ssl` object is passed to `pg.Pool`).
 - **Scale-to-zero wake-up:** Neon Free suspends inactive computes and the first connection after inactivity may take several seconds to wake. The backend pool uses `connectionTimeoutMillis: 15000` (15 seconds) while keeping `max: 10` and `idleTimeoutMillis: 30000` so idle clients release cleanly.
+
+### Render Static Site
+
+- Root directory: `client`; build command: `npm ci && npm run build`; publish directory: `dist`.
+- Build-time `VITE_API_BASE_URL=https://<backend-host>`, `VITE_WS_URL=wss://<backend-host>`; set the frontend HTTPS origin in server `CORS_ORIGIN` exactly.
+- Set SPA rewrite from `/*` to `/index.html` if client routing needs it. Never put API keys or database URLs into frontend variables.
+
+### Release gates — do not submit before completing these
+
+- [ ] Review and merge the tested changes; backup existing database if upgrading. Confirm migrations 001–004 are applied successfully (fresh Neon DB is simplest). Do not run test suite against this DB.
+- [ ] Set database URL, random JWT secret, Gemini key/model, production mode, CORS origin and websocket caps on Render. Keep mock disabled in production.
+- [ ] Verify `/api/health` exact JSON and `/health` ready, current demo state and global sequence advancing with a ball every ~3s over a sustained window.
+- [ ] Incognito mobile/desktop sign up/log in, verify fan cannot simulate, privately test admin. Test reload and network reconnect across more than one delivery, including a round boundary.
+- [ ] On the public backend, connect 50 clients simultaneously; measure maximum latency to every client for multiple balls, then disconnect/rejoin with last seq. Check for 1013/429, gaps, duplicates and out-of-order delivery.
+- [ ] Predict before an over; verify duplicate and late prediction 409, exact/adjacent score, live leaderboard, and eligibility after rollover.
+- [ ] Post safe chat from two fans, abuse returns 422, sixth message within 10s limited, conversation visible to both. Confirm real Gemini commentary source and factual Q&A/refusals, including unrecorded player stats. Check provider quota/errors.
+- [ ] Review mobile/keyboard accessibility and loading/empty/error states; check app installation separately from offline support.
+- [ ] Confirm public repo, README, architecture, AI usage disclosure, and scan entire commit history for secrets. Rotate any credential found; do not publish test/production admin credentials.
+- [ ] Check uptime, free tier limits and cold-start behavior through the contest service window. Continuous simulation can consume ~28,800 rows/day and keeps the DB active. No guarantee of free hosting capacity/always-live uptime; if the chosen plans sleep or exhaust quota, choose an allowed always-on configuration or document limitation. Do not submit until actual public URL works independently of your device.

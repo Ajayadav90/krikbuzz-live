@@ -27,10 +27,12 @@ The deployment has one Render Web Service for Express, simulator and WebSocket h
 | Table | Important fields and invariants |
 |---|---|
 | users | UUID, unique email, password hash, role (fan/admin; legacy user/scorer accepted by auth) |
-| matches | Stable ID (`demo`), title, status, current round_number |
-| balls | match_id, globally increasing seq per match, round_number, innings, over_number, ball_number, event_type, runs, extras, total_runs, commentary, commentary_source; unique (match_id, seq) |
+| matches | Stable ID (`demo`), title, status, current round_number, max_overs and fixture_index |
+| balls | match_id, globally increasing seq per match, round_number, innings, over_number, ball_number, event_type, runs, extras, total_runs, commentary, commentary_source, max_overs, fixture_index; unique (match_id, seq) |
 | predictions | user_id, match_id, round_number, innings, over_number, bucket, points and scoring metadata; unique per fan per round/innings/over |
+| event_predictions | Independent next-over event picks, unique by user/match/round/innings/over; separate 5/0 points |
 | chat_messages | match/user reference, moderated text, creation timestamp |
+| email_verification_challenges | Retained migration 008 data structure; optional email verification was removed from the current signup flow |
 | schema_migrations | Applied migration filenames; prevents rerunning SQL |
 
 Two innings follow stored deliveries. Wides and no-balls count toward total runs but not legal overs; a new demo round is T20 (120 legal deliveries per innings), ending when the side is all out, reaches the overs cap, or completes a chase. Migration 005 keeps an already-started uncapped round under its original rules and enables T20 at the next rollover; per-ball max_overs preserves the rules of historical replay. A tie is possible; no super-over is simulated. Run rate uses legal delivery count. Over numbers are zero-indexed in the API, displayed one-indexed in the UI. The simulator restarts a completed demo round automatically, retaining all old balls and predictions; only the active round contributes to the scoreboard, and global sequence IDs never reset. Leaderboard points accumulate across demo rounds. Historical rows remain replayable.
@@ -45,7 +47,7 @@ Two innings follow stored deliveries. Wides and no-balls count toward total runs
 
 ## Prediction and chat correctness
 
-The same parent row lock prevents accepting a prediction concurrently with the first delivery of its over. Server validation rejects duplicates, started/previous overs, ineligible innings and terminal matches. Database uniqueness is the final constraint. Six legal balls (or an innings-ending partial over) trigger idempotent settlement: exact/adjacent/other gives 10/3/0. Unscored rows alone are updated, and a leaderboard event follows.
+The same parent row lock prevents accepting a prediction concurrently with the first delivery of its over. Server validation rejects duplicates, started/previous overs, ineligible innings and terminal matches. Database uniqueness is the final constraint. Six legal balls (or an innings-ending partial over) trigger idempotent settlement: exact/adjacent/other gives 10/3/0. Unscored rows alone are updated, and a leaderboard event follows. The unified UI can submit a run estimate mapped to a required bucket plus an optional wicket, wide, no-ball, four or six pick atomically under the same lock. Event points are 5/0 and remain separate from the mandatory runs-only leaderboard; the optional combined leaderboard displays both.
 
 Chat uses Bearer JWT, validation, a bounded per-user limiter (5 submissions/10 seconds), and configured moderation. Abuse returns 422, moderation outage returns 503 rather than admitting unmoderated text. Approved messages are persisted before fan-out. Auth uses bcrypt hashes and signed JWTs; signup assigns fan and never accepts client-selected admin.
 
@@ -63,7 +65,9 @@ At three-second cadence continuous operation produces about 28,800 deliveries pe
 
 ## Verification
 
-See README for the current contract coverage and reproducible isolated PostgreSQL + 50-client test. Local results are not evidence of public internet latency or production Gemini availability.
+See README for the current contract coverage and reproducible isolated PostgreSQL + 50-client test. In the public smoke test on 26 December 2026, the health/match/scorecard contract, 50-client fan-out and ordered reconnect replay passed. The maximum cross-client arrival spread was 309 ms; the largest client receipt minus stored timestamp was 2,240 ms, which is sensitive to clock alignment. Neither the local timing nor the spread alone proves the contest's absolute one-second public latency bound. Final live feature/provider checks remain separate.
+
+The free Render backend can spin down while idle, pausing the in-process simulator; the next visit wakes the service and the simulator resumes from persistent Neon data. A manual mobile test after approximately 20 minutes idle recovered within about 1–2 minutes without a redeploy. This is demonstrated automatic cold-start recovery, not an always-on uptime guarantee. `/api/health` reports liveness; `/health` additionally checks PostgreSQL readiness. HTTP health probes can help identify failures but do not eliminate free-tier sleep.
 
 **Fixture rotation and result retention.** The persisted `fixture_index` is updated atomically with demo round rollover under the match row lock and copied to each committed ball. A static server-owned fictional fixture catalog provides display names; replay uses the historic ball index. Completed score snapshots include a compact result derived from the persisted innings aggregates. The bootstrap state endpoint can reconstruct the immediately preceding round's result from its balls. The client retains the latest completed result separately from the current score and replay cursor, so the next match begins without changing the required simulator cadence. Non-ball round events cannot advance the delivery cursor. No standings or additional infrastructure is needed. The fictional roster is a static catalog, not external cricket data.
 

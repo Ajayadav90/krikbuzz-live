@@ -1,4 +1,4 @@
-import { BALLS_PER_OVER, isLegalDelivery } from '../domain/cricketRules.js';
+import { BALLS_PER_OVER, T20_OVERS, isLegalDelivery } from '../domain/cricketRules.js';
 import { buildLeaderboardMessage } from '../ws/wsProtocol.js';
 
 function getSafeErrorTag(err) {
@@ -56,7 +56,8 @@ export function createOverSettlementHandler({
 
     // Wides and no-balls never complete an over and must not trigger settlement.
     const innings = score.innings?.[ball.innings];
-    const inningsEnded = innings?.wickets >= 10 || (ball.innings === 2 &&
+    const inningsEnded = innings?.wickets >= 10 ||
+      (score.max_overs === T20_OVERS && innings?.legal_balls >= T20_OVERS * BALLS_PER_OVER) || (ball.innings === 2 &&
       innings?.total_deliveries > 0 && innings.total_runs > (score.innings?.[1]?.total_runs ?? Infinity));
     if (!isLegal && !inningsEnded) {
       return { settled: false, reason: 'illegal_delivery' };
@@ -72,6 +73,26 @@ export function createOverSettlementHandler({
       overEntry.legal_balls !== BALLS_PER_OVER))
     ) {
       return { settled: false, reason: 'over_incomplete' };
+    }
+
+    // Separate challenge; score once from persisted deliveries, including extras.
+    // A failure here must not prevent the mandatory runs settlement.
+    if (typeof predictionService.settleCompletedEventOver === 'function' &&
+        Number.isSafeInteger(ball.round_number)) {
+      try {
+        const eventScored = await predictionService.settleCompletedEventOver({
+          matchId: matchId.trim(), innings: ball.innings, overNumber: ball.over_number,
+          roundNumber: ball.round_number,
+        });
+        if (eventScored.length > 0) {
+          await broadcastEvent(matchId.trim(), {
+            type: 'event_predictions', matchId: matchId.trim(),
+            roundNumber: ball.round_number, innings: ball.innings, over: ball.over_number,
+          });
+        }
+      } catch (err) {
+        logger.error(`[overSettlement] Event challenge failed code=${getSafeErrorTag(err)}`);
+      }
     }
 
     let settlement;

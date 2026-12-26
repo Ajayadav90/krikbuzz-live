@@ -104,7 +104,7 @@ describe('Phase 12.4.4 discoverability & UX polish', () => {
         lastSeq: 154, roundNumber: 2, onNavigateSection: () => {},
       })
     );
-    assert.match(html, /Demo round 2/);
+    assert.match(html, /Match 2/);
     assert.equal((html.match(/Predict Over/g) ?? []).length, 1);
     assert.equal((html.match(/Ask AI/g) ?? []).length, 1);
   });
@@ -122,6 +122,9 @@ describe('Phase 12.4.4 discoverability & UX polish', () => {
       ...props, myPredictions: [old],
     }));
     assert.match(fresh, /Lock in /);
+    assert.match(fresh, /name="runEstimate"[^>]*value=""/);
+    assert.match(fresh, /type="submit" disabled=""/);
+    assert.equal((fresh.match(/type="radio"/g) ?? []).length, 6);
     assert.doesNotMatch(fresh, /You predicted/);
     assert.match(fresh, /You have not submitted any predictions/);
 
@@ -131,6 +134,35 @@ describe('Phase 12.4.4 discoverability & UX polish', () => {
     assert.match(alreadyPredicted, /You predicted/);
     assert.doesNotMatch(alreadyPredicted, /Lock in /);
     assert.equal((alreadyPredicted.match(/Pending/g) ?? []).length, 1);
+  });
+
+  it('distinguishes settled correct ranges, near misses and other misses without treating near misses as correct', async () => {
+    const PredictionPanel = await loadComponent('components/predictions/PredictionPanel.jsx');
+    const base = { round_number: 1, innings: 1, scored_at: '2026-12-26T10:00:00Z', actual_runs: 4, actual_bucket: '0-5' };
+    const html = renderToStaticMarkup(React.createElement(PredictionPanel, {
+      matchId:'demo', status:'connected', score:null, balls:[], roundNumber:1,
+      isAuthenticated:true, myPredictions:[
+        { ...base, id:'correct', over_number:1, bucket:'0-5', points:10 },
+        { ...base, id:'near', over_number:2, bucket:'6-10', points:3 },
+        { ...base, id:'miss', over_number:3, bucket:'11+', points:0 },
+      ],
+    }));
+    assert.match(html, /Correct range · \+10 pts/);
+    assert.match(html, /Near miss · \+3 pts/);
+    assert.match(html, /Missed · 0 pts/);
+    assert.match(html, />1<\/strong> correct/);
+    assert.match(html, />1<\/strong> near misses/);
+    assert.match(html, />1<\/strong> missed/);
+  });
+
+  it('disables new entries while disconnected even when a previous live ball exists', async () => {
+    const PredictionPanel = await loadComponent('components/predictions/PredictionPanel.jsx');
+    const html = renderToStaticMarkup(React.createElement(PredictionPanel, {
+      status:'offline', score:{current_innings:1}, balls:[{innings:1,over_number:2}],
+      isAuthenticated:true, myPredictions:[],
+    }));
+    assert.match(html, /Waiting for live match state/);
+    assert.doesNotMatch(html, /name="runEstimate"/);
   });
 
   it('wires App.jsx quick actions through existing activeTab state with prefers-reduced-motion and removes stale comment', async () => {
@@ -179,7 +211,7 @@ describe('Phase 12.4.4 discoverability & UX polish', () => {
     );
     assert.match(completedHtml, /Match completed — predictions are closed\./);
     assert.match(completedHtml, /id="section-predict"[^>]*scroll-mt-32/);
-    assert.doesNotMatch(completedHtml, /type="radio"/);
+    assert.doesNotMatch(completedHtml, /name="runEstimate"/);
     assert.doesNotMatch(completedHtml, /Lock in /);
 
     const waitingHtml = renderToStaticMarkup(
@@ -282,5 +314,45 @@ describe('Phase 12.4.4 discoverability & UX polish', () => {
     const authSource = await readFile(path.join(CLIENT_SRC, 'components/auth/AuthModal.jsx'), 'utf8');
     const toggleMatches = authSource.match(/whitespace-nowrap rounded-lg px-2 py-2 text-xs font-semibold/g) ?? [];
     assert.equal(toggleMatches.length, 2);
+  });
+});
+
+describe('Phase 13.1.7 unified prediction experience', () => {
+  it('renders a single submit form with an optional event, handles guest/offline/loading and displays a merged result', async () => {
+    const PredictionPanel = await loadComponent('components/predictions/PredictionPanel.jsx');
+    const props = { matchId: 'demo', status: 'connected', score: null, balls: [], roundNumber: 1, onOpenAuth: () => {} };
+    const guest = renderToStaticMarkup(React.createElement(PredictionPanel, { ...props, isAuthenticated: false }));
+    assert.match(guest, /Sign in to predict runs and events/);
+    const offline = renderToStaticMarkup(React.createElement(PredictionPanel, { ...props, status: 'offline', isAuthenticated: true }));
+    assert.doesNotMatch(offline, /type="submit"/);
+    const loading = renderToStaticMarkup(React.createElement(PredictionPanel, { ...props, isAuthenticated: true, historyReady: false }));
+    assert.match(loading, /Checking your predictions/);
+    assert.doesNotMatch(loading, /type="submit"/);
+    const form = renderToStaticMarkup(React.createElement(PredictionPanel, { ...props, isAuthenticated: true }));
+    assert.equal((form.match(/type="submit"/g) ?? []).length, 1);
+    for (const label of ['Wicket','Wide','No-ball','Four','Six','Skip event']) assert.match(form, new RegExp(label));
+    assert.match(form, /Maximum possible points/);
+    const run = { id: 'r', round_number:1, innings:1, over_number:1, bucket:'6-10', actual_bucket:'6-10', actual_runs:8, scored_at:'now', points:10 };
+    const event = { id:'e', round_number:1, innings:1, over_number:1, event_type:'SIX', scored_at:'now', points:5 };
+    const result = renderToStaticMarkup(React.createElement(PredictionPanel, { ...props, isAuthenticated:true, myPredictions:[run], myEventPredictions:[event] }));
+    assert.match(result, /15 pts total/);
+    assert.match(result, /Event: Six/);
+    assert.match(result, /Correct · \+5 pts/);
+    assert.equal((result.match(/15 pts total/g) ?? []).length, 1);
+    // Allow a legacy event-only entry to be completed with a runs pick, without changing its event.
+    const legacy = renderToStaticMarkup(React.createElement(PredictionPanel, { ...props, isAuthenticated:true, myEventPredictions:[{ ...event, over_number:0, scored_at:null }] }));
+    assert.match(legacy, /Event already saved: Six/);
+    assert.doesNotMatch(legacy, /type="radio"/);
+  });
+
+  it('renders server-ranked combined runs, event and total columns', async () => {
+    const LeaderboardCard = await loadComponent('components/predictions/LeaderboardCard.jsx');
+    const html = renderToStaticMarkup(React.createElement(LeaderboardCard, {
+      combined: true, leaderboard:[{ user_id:'u', name:'Fan', rank:1, run_points:10, event_points:5, total_points:15 }],
+    }));
+    assert.match(html, /Combined Leaderboard/);
+    assert.match(html, /Runs pts/);
+    assert.match(html, /Event pts/);
+    assert.match(html, />15<\/td>/);
   });
 });

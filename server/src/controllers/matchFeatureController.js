@@ -3,6 +3,8 @@ import {
   chatHistoryQuerySchema,
   createChatMessageSchema,
   createPredictionSchema,
+  createEventPredictionSchema,
+  createCombinedPredictionSchema,
   inningsSummaryQuerySchema,
   matchIdParamSchema,
 } from '../validators/matchFeatureSchemas.js';
@@ -62,6 +64,38 @@ export function createMatchFeatureController({
     });
 
     return res.status(200).json(result);
+  }
+
+  async function submitEventPrediction(req, res) {
+    const matchId = matchIdParamSchema.parse(req.params?.id);
+    const body = createEventPredictionSchema.parse(req.body ?? {});
+    const prediction = await predictionService.submitEventPrediction({
+      ...body, matchId, userId: req.user.id,
+    });
+    return res.status(201).json({ prediction });
+  }
+
+  async function getMyEventPredictions(req, res) {
+    const matchId = matchIdParamSchema.parse(req.params?.id);
+    const result = await predictionService.getUserEventPredictions({ matchId, userId: req.user.id });
+    return res.status(200).json(result);
+  }
+
+  async function submitCombinedPrediction(req, res) {
+    const matchId = matchIdParamSchema.parse(req.params?.id);
+    const body = createCombinedPredictionSchema.parse(req.body ?? {});
+    const result = await predictionService.submitCombinedPrediction({ ...body, matchId, userId: req.user.id });
+    return res.status(201).json(result);
+  }
+
+  async function getMyCombinedPredictions(req, res) {
+    const matchId = matchIdParamSchema.parse(req.params?.id);
+    return res.status(200).json(await predictionService.getUserCombinedPredictions({ matchId, userId: req.user.id }));
+  }
+
+  async function getCombinedLeaderboard(req, res) {
+    const matchId = matchIdParamSchema.parse(req.params?.id);
+    return res.status(200).json(await predictionService.getCombinedLeaderboard(matchId));
   }
 
   async function getLeaderboard(req, res) {
@@ -134,6 +168,11 @@ export function createMatchFeatureController({
 
   return {
     submitPrediction,
+    submitEventPrediction,
+    submitCombinedPrediction,
+    getMyCombinedPredictions,
+    getCombinedLeaderboard,
+    getMyEventPredictions,
     getMyPredictions,
     getLeaderboard,
     postChatMessage,

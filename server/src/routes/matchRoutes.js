@@ -1,3 +1,4 @@
+import { buildPlayerScorecard } from '../domain/playerScorecard.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { matchIdParamSchema } from '../validators/matchFeatureSchemas.js';
@@ -60,11 +61,16 @@ export function createMatchRouter({
       await matchService.getMatch(id);
       res.json({ balls: await matchService.getBallsAfterSeq(id, since) });
     });
-    router.get('/:id/state', async (req, res) => {
+    router.get('/:id/scorecard', async (req, res) => {
       const id = matchIdParamSchema.parse(req.params.id);
       const state = await matchService.getMatchState(id);
+      res.json({ scorecard: buildPlayerScorecard(state) });
+    });
+    router.get('/:id/state', async (req, res) => {
+      const id = matchIdParamSchema.parse(req.params.id);
+      const state = await matchService.getMatchState(id, { includePreviousResult: true });
       const { ordered_balls: _history, ...score } = state.score;
-      res.json({ match: state.match, score, balls: state.balls.slice(-60), lastSeq: state.lastSeq });
+      res.json({ match: state.match, score, balls: state.balls.slice(-60), lastSeq: state.lastSeq, previousResult: state.previousResult ?? null });
     });
   }
   if (startSimulation) {
@@ -78,6 +84,18 @@ export function createMatchRouter({
     router.post('/:id/predictions', authMiddleware, controller.submitPrediction);
     router.get('/:id/predictions/me', authMiddleware, controller.getMyPredictions);
     router.get('/:id/leaderboard', controller.getLeaderboard);
+    if (typeof predictionService.submitEventPrediction === 'function' &&
+        typeof predictionService.getUserEventPredictions === 'function') {
+      router.post('/:id/event-predictions', authMiddleware, controller.submitEventPrediction);
+      router.get('/:id/event-predictions/me', authMiddleware, controller.getMyEventPredictions);
+    }
+    if (typeof predictionService.submitCombinedPrediction === 'function' &&
+        typeof predictionService.getUserCombinedPredictions === 'function' &&
+        typeof predictionService.getCombinedLeaderboard === 'function') {
+      router.post('/:id/combined-predictions', authMiddleware, controller.submitCombinedPrediction);
+      router.get('/:id/combined-predictions/me', authMiddleware, controller.getMyCombinedPredictions);
+      router.get('/:id/combined-leaderboard', controller.getCombinedLeaderboard);
+    }
   }
 
   if (chatService) {

@@ -1,15 +1,15 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { passwordStrength, MAX_PASSWORD_BYTES } from '../../lib/passwordStrength.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_NAME_LENGTH = 100;
-const MAX_PASSWORD_BYTES = 72;
 
 function getUtf8ByteLength(value) {
   return new TextEncoder().encode(value).length;
 }
 
-function validateFields({ mode, name, email, password }) {
+function validateFields({ mode, name, email, password, confirmPassword }) {
   const errors = {};
 
   if (mode === 'signup') {
@@ -34,7 +34,31 @@ function validateFields({ mode, name, email, password }) {
     errors.password = `Password must not exceed ${MAX_PASSWORD_BYTES} bytes.`;
   }
 
+  if (mode === 'signup') {
+    const check = passwordStrength(password, { name, email });
+    if (!check.accepted && !errors.password) errors.password = check.message;
+    if (!confirmPassword || password !== confirmPassword) errors.confirmPassword = 'Passwords must match.';
+  }
   return errors;
+}
+
+function PasswordVisibilityButton({ visible, onToggle, disabled, inputId, confirmation = false }) {
+  const label = (visible ? 'Hide ' : 'Show ') + (confirmation ? 'confirmation password' : 'password');
+  return (
+    <button type="button" aria-label={label} title={label} aria-controls={inputId}
+      aria-pressed={visible} onClick={onToggle} disabled={disabled}
+      className="inline-flex size-11 shrink-0 items-center justify-center rounded-lg border border-kb-control bg-kb-soft text-slate-700 hover:text-slate-900 disabled:opacity-60">
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+        strokeLinecap="round" strokeLinejoin="round" className="size-5">
+        {visible ? <>
+          <path d="M3 3 21 21M10.6 10.7a2 2 0 0 0 2.7 2.7M6.3 6.5C3.6 8.3 2 12 2 12s3.6 7 10 7a10 10 0 0 0 5.5-1.6M10 5.2A11 11 0 0 1 12 5c6.4 0 10 7 10 7a14.5 14.5 0 0 1-2.2 3.2"/>
+        </> : <>
+          <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/>
+          <circle cx="12" cy="12" r="3"/>
+        </>}
+      </svg>
+    </button>
+  );
 }
 
 /**
@@ -61,11 +85,17 @@ export default function AuthModal({
   const nameErrorId = useId();
   const emailErrorId = useId();
   const passwordErrorId = useId();
+  const confirmId = useId();
+  const confirmErrorId = useId();
+  const strengthId = useId();
 
   const [mode, setMode] = useState(initialMode);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
   const [serverError, setServerError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -84,6 +114,9 @@ export default function AuthModal({
         setFieldErrors({});
         setServerError('');
         setPassword('');
+        setConfirmPassword('');
+        setShowPassword(false);
+        setShowConfirmPassword(false);
       }
       if (!dialog.open) {
         dialog.showModal();
@@ -113,6 +146,10 @@ export default function AuthModal({
       return;
     }
     setMode(nextMode);
+    setPassword('');
+    setConfirmPassword('');
+    setShowPassword(false);
+    setShowConfirmPassword(false);
     setFieldErrors({});
     setServerError('');
   }
@@ -122,6 +159,9 @@ export default function AuthModal({
       return;
     }
     setPassword('');
+    setConfirmPassword('');
+    setShowPassword(false);
+    setShowConfirmPassword(false);
     setFieldErrors({});
     setServerError('');
     if (typeof onClose === 'function') {
@@ -146,7 +186,7 @@ export default function AuthModal({
       return;
     }
 
-    const errors = validateFields({ mode, name, email, password });
+    const errors = validateFields({ mode, name, email, password, confirmPassword });
     setFieldErrors(errors);
     setServerError('');
 
@@ -173,6 +213,9 @@ export default function AuthModal({
       setName('');
       setEmail('');
       setPassword('');
+      setConfirmPassword('');
+      setShowPassword(false);
+      setShowConfirmPassword(false);
       if (typeof onClose === 'function') {
         onClose();
       }
@@ -187,6 +230,7 @@ export default function AuthModal({
   }
 
   const isSignup = mode === 'signup';
+  const strength = passwordStrength(password, { name, email });
 
   return (
     <dialog
@@ -194,15 +238,15 @@ export default function AuthModal({
       aria-labelledby={titleId}
       onCancel={handleDialogCancel}
       onClick={handleBackdropClick}
-      className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-2xl border border-slate-700/90 bg-slate-900 p-0 text-slate-100 shadow-2xl shadow-black/60 backdrop:bg-slate-950/75 backdrop:backdrop-blur-sm"
+      className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-2xl border border-kb-line bg-white p-0 text-slate-900 shadow-2xl shadow-black/60 backdrop:bg-black/70 backdrop:backdrop-blur-sm"
     >
       <div className="p-6">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-emerald-300">
+            <p className="text-xs font-semibold uppercase tracking-wider text-emerald-700">
               Krikbuzz Live Account
             </p>
-            <h2 id={titleId} className="mt-1 text-xl font-bold text-white">
+            <h2 id={titleId} className="mt-1 text-xl font-bold text-slate-900">
               {isSignup ? 'Create Account' : 'Sign In'}
             </h2>
           </div>
@@ -211,7 +255,7 @@ export default function AuthModal({
             onClick={handleClose}
             disabled={isSubmitting}
             aria-label="Close authentication dialog"
-            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-700 bg-slate-950/60 text-slate-300 hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-kb-line bg-kb-soft text-slate-700 hover:bg-kb-soft hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <svg
               aria-hidden="true"
@@ -231,7 +275,7 @@ export default function AuthModal({
         <div
           role="group"
           aria-label="Authentication mode"
-          className="mt-5 grid grid-cols-2 gap-1 rounded-xl border border-slate-800 bg-slate-950/70 p-1"
+          className="mt-5 grid grid-cols-2 gap-1 rounded-lg border border-kb-line bg-kb-soft p-1"
         >
           <button
             type="button"
@@ -240,8 +284,8 @@ export default function AuthModal({
             disabled={isSubmitting}
             className={`min-h-[40px] whitespace-nowrap rounded-lg px-2 py-2 text-xs font-semibold transition-colors sm:px-3 sm:text-sm ${
               !isSignup
-                ? 'bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-500/40'
-                : 'text-slate-400 hover:text-slate-100'
+                ? 'bg-emerald-500/20 text-emerald-700 ring-1 ring-emerald-500/40'
+                : 'text-slate-600 hover:text-slate-900'
             }`}
           >
             Sign in
@@ -253,8 +297,8 @@ export default function AuthModal({
             disabled={isSubmitting}
             className={`min-h-[40px] whitespace-nowrap rounded-lg px-2 py-2 text-xs font-semibold transition-colors sm:px-3 sm:text-sm ${
               isSignup
-                ? 'bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-500/40'
-                : 'text-slate-400 hover:text-slate-100'
+                ? 'bg-emerald-500/20 text-emerald-700 ring-1 ring-emerald-500/40'
+                : 'text-slate-600 hover:text-slate-900'
             }`}
           >
             Create account
@@ -264,7 +308,7 @@ export default function AuthModal({
         {sessionNotice && !serverError && (
           <div
             role="status"
-            className="mt-4 rounded-xl border border-amber-500/40 bg-amber-950/40 px-3.5 py-2.5 text-sm text-amber-100"
+            className="mt-4 rounded-lg border border-amber-500/40 bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800"
           >
             {sessionNotice}
           </div>
@@ -274,7 +318,7 @@ export default function AuthModal({
           <div
             role="alert"
             aria-live="assertive"
-            className="mt-4 rounded-xl border border-rose-500/45 bg-rose-950/40 px-3.5 py-2.5 text-sm text-rose-100"
+            className="mt-4 rounded-lg border border-rose-500/45 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700"
           >
             {serverError}
           </div>
@@ -285,7 +329,7 @@ export default function AuthModal({
             <div>
               <label
                 htmlFor={nameId}
-                className="block text-sm font-medium text-slate-200"
+                className="block text-sm font-medium text-slate-800"
               >
                 Name
               </label>
@@ -302,10 +346,10 @@ export default function AuthModal({
                 aria-invalid={Boolean(fieldErrors.name)}
                 aria-describedby={fieldErrors.name ? nameErrorId : undefined}
                 placeholder="Your display name"
-                className="mt-1.5 block min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950/80 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 disabled:opacity-60"
+                className="mt-1.5 block min-h-[44px] w-full rounded-lg border border-kb-control bg-kb-soft px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-500 disabled:opacity-60"
               />
               {fieldErrors.name && (
-                <p id={nameErrorId} className="mt-1 text-xs font-medium text-rose-300">
+                <p id={nameErrorId} className="mt-1 text-xs font-medium text-rose-700">
                   {fieldErrors.name}
                 </p>
               )}
@@ -315,7 +359,7 @@ export default function AuthModal({
           <div>
             <label
               htmlFor={emailId}
-              className="block text-sm font-medium text-slate-200"
+              className="block text-sm font-medium text-slate-800"
             >
               Email
             </label>
@@ -332,10 +376,10 @@ export default function AuthModal({
               aria-invalid={Boolean(fieldErrors.email)}
               aria-describedby={fieldErrors.email ? emailErrorId : undefined}
               placeholder="you@example.com"
-              className="mt-1.5 block min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950/80 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 disabled:opacity-60"
+              className="mt-1.5 block min-h-[44px] w-full rounded-lg border border-kb-control bg-kb-soft px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-500 disabled:opacity-60"
             />
             {fieldErrors.email && (
-              <p id={emailErrorId} className="mt-1 text-xs font-medium text-rose-300">
+              <p id={emailErrorId} className="mt-1 text-xs font-medium text-rose-700">
                 {fieldErrors.email}
               </p>
             )}
@@ -344,35 +388,63 @@ export default function AuthModal({
           <div>
             <label
               htmlFor={passwordId}
-              className="block text-sm font-medium text-slate-200"
+              className="block text-sm font-medium text-slate-800"
             >
               Password
             </label>
+            <div className="mt-1.5 flex items-stretch gap-2">
             <input
               id={passwordId}
               name="password"
-              type="password"
+              type={showPassword ? 'text' : 'password'}
               autoComplete={isSignup ? 'new-password' : 'current-password'}
               required
               disabled={isSubmitting}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               aria-invalid={Boolean(fieldErrors.password)}
-              aria-describedby={fieldErrors.password ? passwordErrorId : undefined}
+              aria-describedby={[fieldErrors.password ? passwordErrorId : '', isSignup ? strengthId : ''].filter(Boolean).join(' ') || undefined}
               placeholder="Enter password"
-              className="mt-1.5 block min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950/80 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 disabled:opacity-60"
+              className="block min-h-[44px] min-w-0 w-full rounded-lg border border-kb-control bg-kb-soft px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-500 disabled:opacity-60"
             />
+            <PasswordVisibilityButton visible={showPassword} inputId={passwordId}
+              onToggle={() => setShowPassword(v => !v)} disabled={isSubmitting} />
+            </div>
             {fieldErrors.password && (
-              <p id={passwordErrorId} className="mt-1 text-xs font-medium text-rose-300">
+              <p id={passwordErrorId} className="mt-1 text-xs font-medium text-rose-700">
                 {fieldErrors.password}
               </p>
             )}
           </div>
 
+          {isSignup && (
+            <>
+              <div id={strengthId} className="space-y-1.5" aria-live="polite">
+                <div className="grid grid-cols-3 gap-1" aria-hidden="true">
+                  {[1,2,3].map(n => <span key={n} className={`h-1.5 rounded-full ${n <= strength.level ? strength.level <= 1 ? 'bg-red-600' : strength.level === 2 ? 'bg-amber-600' : 'bg-emerald-400' : 'bg-kb-line'}`} />)}
+                </div>
+                <p className="text-xs font-semibold text-slate-900">{strength.label}</p>
+                <p className="text-xs text-slate-600">{strength.message}</p>
+              </div>
+              <div>
+                <label htmlFor={confirmId} className="block text-sm font-medium text-slate-800">Confirm password</label>
+                <div className="mt-1.5 flex items-stretch gap-2">
+                <input id={confirmId} name="confirmPassword" type={showConfirmPassword ? 'text' : 'password'} autoComplete="new-password"
+                  required disabled={isSubmitting} value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)}
+                  aria-invalid={Boolean(fieldErrors.confirmPassword)} aria-describedby={fieldErrors.confirmPassword ? confirmErrorId : undefined}
+                  placeholder="Re-enter password" className="block min-w-0 min-h-[44px] w-full rounded-lg border border-kb-control bg-kb-soft px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-500 disabled:opacity-60" />
+                <PasswordVisibilityButton visible={showConfirmPassword} inputId={confirmId} confirmation
+                  onToggle={() => setShowConfirmPassword(v => !v)} disabled={isSubmitting} />
+                </div>
+                {fieldErrors.confirmPassword && <p id={confirmErrorId} className="mt-1 text-xs font-medium text-rose-700">{fieldErrors.confirmPassword}</p>}
+              </div>
+            </>
+          )}
+
           <button
             type="submit"
             disabled={isSubmitting}
-            className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition-colors hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex min-h-[44px] w-full items-center justify-center rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {isSubmitting
               ? isSignup
@@ -384,13 +456,13 @@ export default function AuthModal({
           </button>
         </form>
 
-        <p className="mt-4 text-center text-xs text-slate-400">
+        <p className="mt-4 text-center text-xs text-slate-600">
           {isSignup ? 'Already have an account?' : 'New to Krikbuzz Live?'}{' '}
           <button
             type="button"
             disabled={isSubmitting}
             onClick={() => handleModeSwitch(isSignup ? 'login' : 'signup')}
-            className="font-semibold text-emerald-300 underline underline-offset-2 hover:text-emerald-200 disabled:opacity-60"
+            className="font-semibold text-emerald-700 underline underline-offset-2 hover:text-emerald-700 disabled:opacity-60"
           >
             {isSignup ? 'Sign in' : 'Create an account'}
           </button>

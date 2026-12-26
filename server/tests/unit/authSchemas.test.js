@@ -51,7 +51,7 @@ describe('signupSchema', () => {
     const badEmail = signupSchema.safeParse({
       name: 'Player',
       email: '  not-an-email  ',
-      password: 'validPassword1',
+      password: 'Maple-river-dusk-orbit',
     });
     assert.equal(badEmail.success, false);
     assert.equal(badEmail.error.issues[0].path[0], 'email');
@@ -59,7 +59,7 @@ describe('signupSchema', () => {
     const longName = signupSchema.safeParse({
       name: 'A'.repeat(MAX_NAME_LENGTH + 1),
       email: 'player@example.com',
-      password: 'validPassword1',
+      password: 'Maple-river-dusk-orbit',
     });
     assert.equal(longName.success, false);
     assert.equal(longName.error.issues[0].path[0], 'name');
@@ -67,7 +67,7 @@ describe('signupSchema', () => {
     const longEmail = signupSchema.safeParse({
       name: 'Player',
       email: `${'a'.repeat(MAX_EMAIL_LENGTH)}@example.com`,
-      password: 'validPassword1',
+      password: 'Maple-river-dusk-orbit',
     });
     assert.equal(longEmail.success, false);
     assert.equal(longEmail.error.issues[0].path[0], 'email');
@@ -77,7 +77,7 @@ describe('signupSchema', () => {
     const exact = signupSchema.safeParse({
       name: 'Player',
       email: 'player@example.com',
-      password: 'a'.repeat(MAX_PASSWORD_BYTES),
+      password: 'Maple-river-dusk-orbit copper-pine-lantern velvet-cloud-sparrow'.padEnd(MAX_PASSWORD_BYTES, '!'),
     });
     assert.equal(exact.success, true);
 
@@ -99,7 +99,7 @@ describe('signupSchema', () => {
     const validAccent = signupSchema.safeParse({
       name: 'Player',
       email: 'player@example.com',
-      password: 'é'.repeat(36),
+      password: 'éàèùôöäëïîüçñåæøßœ' + 'ÄÖÜéÀÊÎÏÛÇÑÅÆØŒÈÙÔ',
     });
     assert.equal(validAccent.success, true);
 
@@ -115,7 +115,7 @@ describe('signupSchema', () => {
     const validEmoji = signupSchema.safeParse({
       name: 'Player',
       email: 'player@example.com',
-      password: '🔐'.repeat(18),
+      password: '🔐🦉🌲🌙🐝🍀🍉🌻🦋🐙🐳🦊🐬🐨🍓🍒🍍🥝',
     });
     assert.equal(validEmoji.success, true);
 
@@ -132,7 +132,7 @@ describe('signupSchema', () => {
     const result = signupSchema.safeParse({
       name: 'Player',
       email: 'player@example.com',
-      password: 'validPassword1',
+      password: 'Maple-river-dusk-orbit',
       role: 'admin',
     });
 

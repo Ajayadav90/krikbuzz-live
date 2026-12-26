@@ -1,3 +1,5 @@
+import { serializeFanMatchContext } from './overPresentation.js';
+
 export const DEFAULT_SUMMARY_TIMEOUT_MS = 8_000;
 export const DEFAULT_SUMMARY_TEMPERATURE = 0.2;
 export const DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS = 450;
@@ -17,7 +19,8 @@ GROUNDING RULES:
 - Use the exact precomputed innings totals, event_counts, and notable_overs values from <INNINGS_DATA>. Do NOT recalculate full-innings totals from over_totals or recent_balls if earlier overs/balls are truncated.
 - Do NOT invent player names, team names, venues, toss details, weather, pitch conditions, individual batting/bowling statistics, or unrecorded explanations.
 - If the data does not support a detail (for example, no completed overs or no wickets yet), omit that claim cleanly.
-- Respond in concise, readable plain text (1 to 2 short paragraphs, roughly 3 to 6 sentences). Do not include markdown code fences or JSON wrappers.
+- All over_number fields are already fan-facing ordinals (Over 1 is the first over). Do not add or subtract 1. The overs string is legal-delivery notation (e.g. 15.4 means 15 overs and 4 legal balls), not an over ordinal.
+- When an innings is completed, give exactly three concise, grounded numbered highlights. Otherwise use 1 to 2 short plain-text paragraphs. Do not include markdown code fences or JSON wrappers.
 `.trim();
 
 /**
@@ -25,7 +28,7 @@ GROUNDING RULES:
  * whitespace before '>') so serialized match titles/commentary cannot escape the boundary.
  */
 export function wrapInningsData(context) {
-  const serialized = JSON.stringify(context ?? {}).replace(
+  const serialized = serializeFanMatchContext(context).replace(
     /<\/INNINGS_DATA\s*>/gi,
     '<\\/INNINGS_DATA>'
   );

@@ -1,44 +1,44 @@
 const VARIANT_CONFIG = Object.freeze({
   loading: Object.freeze({
     role: 'status',
-    containerClass: 'border-slate-700/80 bg-slate-900/90 text-slate-200',
-    iconClass: 'text-slate-300',
+    containerClass: 'border-kb-line bg-white text-slate-800',
+    iconClass: 'text-slate-700',
     defaultTitle: 'Loading',
   }),
   connecting: Object.freeze({
     role: 'status',
-    containerClass: 'border-sky-500/40 bg-sky-950/40 text-sky-100',
-    iconClass: 'text-sky-300',
+    containerClass: 'border-sky-500/40 bg-sky-50 text-sky-700',
+    iconClass: 'text-sky-700',
     defaultTitle: 'Connecting',
   }),
   success: Object.freeze({
     role: 'status',
-    containerClass: 'border-emerald-500/40 bg-emerald-950/40 text-emerald-100',
-    iconClass: 'text-emerald-300',
+    containerClass: 'border-emerald-500/40 bg-emerald-50 text-emerald-700',
+    iconClass: 'text-emerald-700',
     defaultTitle: 'Ready',
   }),
   empty: Object.freeze({
     role: 'status',
-    containerClass: 'border-slate-700/80 bg-slate-900/75 text-slate-200',
-    iconClass: 'text-slate-400',
+    containerClass: 'border-kb-line bg-white text-slate-800',
+    iconClass: 'text-slate-600',
     defaultTitle: 'No data yet',
   }),
   warning: Object.freeze({
     role: 'alert',
-    containerClass: 'border-amber-500/45 bg-amber-950/40 text-amber-100',
-    iconClass: 'text-amber-300',
+    containerClass: 'border-amber-500/45 bg-amber-50 text-amber-800',
+    iconClass: 'text-amber-800',
     defaultTitle: 'Notice',
   }),
   offline: Object.freeze({
     role: 'alert',
-    containerClass: 'border-amber-500/45 bg-amber-950/40 text-amber-100',
-    iconClass: 'text-amber-300',
+    containerClass: 'border-amber-500/45 bg-amber-50 text-amber-800',
+    iconClass: 'text-amber-800',
     defaultTitle: 'Offline',
   }),
   error: Object.freeze({
     role: 'alert',
-    containerClass: 'border-rose-500/45 bg-rose-950/40 text-rose-100',
-    iconClass: 'text-rose-300',
+    containerClass: 'border-rose-500/45 bg-rose-50 text-rose-700',
+    iconClass: 'text-rose-700',
     defaultTitle: 'Something went wrong',
   }),
 });
@@ -181,7 +181,7 @@ export default function StatusBanner({
   return (
     <div
       role={config.role}
-      className={`flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between ${config.containerClass} ${className}`}
+      className={`flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-center sm:justify-between ${config.containerClass} ${className}`}
     >
       <div className="flex items-start gap-3">
         <div className="mt-0.5">
@@ -199,7 +199,7 @@ export default function StatusBanner({
         <button
           type="button"
           onClick={onRetry}
-          className="inline-flex min-h-[40px] shrink-0 items-center justify-center rounded-lg border border-current/30 bg-slate-950/40 px-3.5 py-2 text-sm font-medium hover:bg-slate-950/65"
+          className="inline-flex min-h-[40px] shrink-0 items-center justify-center rounded-lg border border-current/30 bg-kb-soft px-3.5 py-2 text-sm font-medium hover:bg-kb-soft"
         >
           {retryLabel}
         </button>

@@ -1,5 +1,7 @@
+import { buildPlayerScorecard } from '../domain/playerScorecard.js';
 import {
   ALL_EVENT_TYPES,
+  T20_OVERS, BALLS_PER_OVER,
   computeScore,
   deriveMatchInningsState,
 } from '../domain/cricketRules.js';
@@ -134,12 +136,13 @@ function deriveInningsStatus({
   inningsSummary,
   otherInningsSummary,
   isMatchComplete = false,
+  inningsLimit = Infinity,
 }) {
   if (inningsSummary.total_deliveries === 0) {
     return 'not_started';
   }
   if (
-    inningsSummary.wickets >= 10 ||
+    inningsSummary.wickets >= 10 || inningsSummary.legal_balls >= inningsLimit ||
     matchStatus === 'completed' ||
     isMatchComplete ||
     (inningsNumber === 1 && (otherInningsSummary?.total_deliveries ?? 0) > 0)
@@ -152,7 +155,7 @@ function deriveInningsStatus({
   return 'in_progress';
 }
 
-function buildMatchStateMeta(inningsState, matchStatus) {
+function buildMatchStateMeta(inningsState, matchStatus, maxOvers) {
   const isMatchComplete = Boolean(
     inningsState.isMatchComplete || matchStatus === 'completed'
   );
@@ -167,7 +170,15 @@ function buildMatchStateMeta(inningsState, matchStatus) {
     }
   }
 
+  const active = inningsState.activeInnings === 2 ? inningsState.inn2 : inningsState.inn1;
+  const ballsRemaining = maxOvers === T20_OVERS ? Math.max(0, maxOvers * BALLS_PER_OVER - active.legalBalls) : null;
   return {
+    ...(maxOvers === T20_OVERS ? {
+      max_overs: maxOvers,
+      balls_remaining: ballsRemaining,
+      required_run_rate: !isMatchComplete && runsNeeded !== null && ballsRemaining > 0
+        ? Math.round(runsNeeded * BALLS_PER_OVER / ballsRemaining * 100) / 100 : null,
+    } : {}),
     phase: isMatchComplete ? 'COMPLETED' : inningsState.phase,
     active_innings: inningsState.activeInnings,
     is_innings_break: isMatchComplete ? false : inningsState.isInningsBreak,
@@ -224,9 +235,10 @@ export function buildMatchContext(
       : [];
 
   const orderedBalls = sortBallsBySeq(rawBalls);
-  const score = matchState.score ?? computeScore(orderedBalls);
-  const inningsState = deriveMatchInningsState(orderedBalls);
-  const matchStateMeta = buildMatchStateMeta(inningsState, match.status);
+  const maxOvers = match.max_overs ?? orderedBalls[0]?.max_overs ?? null;
+  const score = matchState.score ?? computeScore(orderedBalls, maxOvers);
+  const inningsState = deriveMatchInningsState(orderedBalls, maxOvers);
+  const matchStateMeta = buildMatchStateMeta(inningsState, match.status, maxOvers);
   const eventCounts = countEvents(orderedBalls);
 
   const allOverTotals = [...(score.over_totals ?? [])]
@@ -246,6 +258,7 @@ export function buildMatchContext(
       id: match.id,
       title: match.title,
       status: match.status,
+      ...(Array.isArray(score.fixture) ? { teams: score.fixture.map(team => team.name) } : {}),
     },
     score: {
       runs: score.runs,
@@ -270,6 +283,7 @@ export function buildMatchContext(
     event_counts: eventCounts,
     notable_overs: deriveNotableOvers(allOverTotals),
     recent_balls: recentBalls,
+    ...(match.id === 'demo' && match.max_overs === 20 && Number.isInteger(match.fixture_index) ? { player_scorecard: buildPlayerScorecard({ match, balls: orderedBalls, lastSeq: matchState.lastSeq }) } : {}),
   };
 }
 
@@ -308,9 +322,10 @@ export function buildInningsSummaryContext(
       : [];
 
   const orderedBalls = sortBallsBySeq(rawBalls);
-  const score = matchState.score ?? computeScore(orderedBalls);
-  const inningsState = deriveMatchInningsState(orderedBalls);
-  const matchStateMeta = buildMatchStateMeta(inningsState, match.status);
+  const maxOvers = match.max_overs ?? orderedBalls[0]?.max_overs ?? null;
+  const score = matchState.score ?? computeScore(orderedBalls, maxOvers);
+  const inningsState = deriveMatchInningsState(orderedBalls, maxOvers);
+  const matchStateMeta = buildMatchStateMeta(inningsState, match.status, maxOvers);
   const inningsBalls = orderedBalls.filter((ball) => ball.innings === inningsNumber);
   const inningsSummary = score.innings[inningsNumber];
   const otherInningsSummary = score.innings[inningsNumber === 1 ? 2 : 1];
@@ -335,6 +350,7 @@ export function buildInningsSummaryContext(
     inningsSummary,
     otherInningsSummary,
     isMatchComplete: inningsState.isMatchComplete,
+    inningsLimit: maxOvers === T20_OVERS ? maxOvers * BALLS_PER_OVER : Infinity,
   });
 
   const chaseMeta =
@@ -357,6 +373,7 @@ export function buildInningsSummaryContext(
       id: match.id,
       title: match.title,
       status: match.status,
+      ...(Array.isArray(score.fixture) ? { teams: score.fixture.map(team => team.name) } : {}),
     },
     innings_status: inningsStatus,
     innings: projectCompactInnings(inningsSummary),

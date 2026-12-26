@@ -1,4 +1,5 @@
 import { AppError } from '../utils/errors.js';
+import { addDemoPresentation } from '../domain/demoLeague.js';
 import { computeScore, computeScoreSnapshots } from '../domain/cricketRules.js';
 import {
   ALLOWED_MATCH_STATUSES,
@@ -121,15 +122,24 @@ export function createMatchService({
     );
     // Each round is independent for cricket scoring; seq is continuous for replay.
     const results = [];
+    function appendGroup(group) {
+      if (!group.length) return;
+      const first = group[0];
+      for (const entry of computeScoreSnapshotsFn(group, sinceSeq)) {
+        results.push({ ...entry, score: addDemoPresentation(entry.score, {
+          matchId: id, roundNumber: first.round_number ?? 1, fixtureIndex: first.fixture_index,
+        }) });
+      }
+    }
     let group = [];
     for (const ball of allBalls) {
       if (group.length && (group[0].round_number ?? 1) !== (ball.round_number ?? 1)) {
-        results.push(...computeScoreSnapshotsFn(group, sinceSeq));
+        appendGroup(group);
         group = [];
       }
       group.push(ball);
     }
-    results.push(...computeScoreSnapshotsFn(group, sinceSeq));
+    appendGroup(group);
     return results;
   }
 
@@ -137,19 +147,36 @@ export function createMatchService({
    * Loads match metadata and persisted balls, computing the authoritative score
    * via cricketRules.computeScore().
    */
-  async function getMatchState(matchId) {
+  async function getMatchState(matchId, { includePreviousResult = false } = {}) {
     const match = await getMatch(matchId);
     const balls = await runQuerySafely(
       () => match.round_number !== undefined && queries.getRoundBalls
         ? queries.getRoundBalls(match.id, match.round_number) : queries.getBallsForMatch(match.id),
       'Unable to load match balls'
     );
-    const score = computeScoreFn(balls);
+    const score = addDemoPresentation(computeScoreFn(balls, match.max_overs ?? null), {
+      matchId: match.id, roundNumber: match.round_number ?? 1, fixtureIndex: match.fixture_index,
+    });
+    let previousResult = null;
+    // Only the public bootstrap requests the previous round. Normal AI/simulator
+    // reads avoid the extra query. New viewers can recover the result after reload.
+    if (includePreviousResult && match.id === 'demo' && match.round_number > 1 && queries.getRoundBalls) {
+      const previousRound = match.round_number - 1;
+      const previousBalls = await runQuerySafely(
+        () => queries.getRoundBalls(match.id, previousRound), 'Unable to load previous result'
+      );
+      if (previousBalls.length) {
+        previousResult = addDemoPresentation(computeScoreFn(previousBalls), {
+          matchId: match.id, roundNumber: previousRound, fixtureIndex: previousBalls[0].fixture_index ?? 0,
+        }).result ?? null;
+      }
+    }
 
     return {
       match,
       score,
       balls: score.ordered_balls,
+      ...(includePreviousResult ? { previousResult } : {}),
       lastSeq: score.last_seq || (match.round_number > 1 ? await queries.getLastSeqBeforeRound(match.id, match.round_number) : 0),
     };
   }
@@ -202,7 +229,9 @@ export function createMatchService({
         ? queries.getRoundBalls(ball.match_id, ball.round_number) : queries.getBallsForMatch(ball.match_id),
       'Unable to load match balls'
     );
-    const score = computeScoreFn(balls);
+    const score = addDemoPresentation(computeScoreFn(balls), {
+      matchId: id, roundNumber: ball.round_number ?? 1, fixtureIndex: ball.fixture_index,
+    });
     const event = {
       matchId: ball.match_id,
       ball,

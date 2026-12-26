@@ -40,7 +40,7 @@ function buildApp({ env = createTestEnv(), db, authService } = {}) {
 
 describe('auth API routes', () => {
   describe('POST /api/auth/signup', () => {
-    it('returns 201 with exact { token, user: { id, name, email, role } } shape', async () => {
+    it('returns 201 with exact { token, user: { id, name, email, role } } shape for an eligible eight-character password', async () => {
       const { app, jwtConfig } = buildApp({
         db: {
           async query(_sql, params) {
@@ -64,7 +64,7 @@ describe('auth API routes', () => {
         .send({
           name: '  Virat Kohli  ',
           email: '  Virat@Example.COM ',
-          password: 'ValidPassword!123',
+          password: 'Q7m!3Kp2',
         });
 
       assert.equal(res.status, 201);
@@ -86,6 +86,23 @@ describe('auth API routes', () => {
       assert.equal(claims.role, 'fan');
     });
 
+    it('rejects short and predictable signup passwords before account creation', async () => {
+      let called = false;
+      const { app } = buildApp({authService:{
+        signup: async () => {called=true; throw new Error('must not create account');},
+        login: async () => ({})
+      }});
+      for (const password of ['Q7m!3Kp', '12345678', 'Password123456789!']) {
+        const response = await request(app).post('/api/auth/signup').send({
+          name:'New Fan',email:'unique@example.test',password
+        });
+        assert.equal(response.status,400);
+        assert.equal(called,false);
+        assert.equal(response.body.error.code,'VALIDATION_ERROR');
+        assert.ok(!JSON.stringify(response.body).includes(password));
+      }
+    });
+
     it('returns 400 VALIDATION_ERROR for invalid signup payloads without leaking password', async () => {
       const oversizedPassword = 'S'.repeat(80);
       const { app } = buildApp();
@@ -93,7 +110,7 @@ describe('auth API routes', () => {
       const badEmail = await request(app).post('/api/auth/signup').send({
         name: 'Player',
         email: 'not-an-email',
-        password: 'ValidPassword!1',
+        password: 'Maple-river-dusk-orbit',
       });
       assert.equal(badEmail.status, 400);
       assert.equal(badEmail.body.error.code, 'VALIDATION_ERROR');
@@ -129,7 +146,7 @@ describe('auth API routes', () => {
       const res = await request(app).post('/api/auth/signup').send({
         name: 'Player',
         email: 'player@example.com',
-        password: 'ValidPassword!1',
+        password: 'Maple-river-dusk-orbit',
         role: 'admin',
       });
 
@@ -152,7 +169,7 @@ describe('auth API routes', () => {
       const res = await request(app).post('/api/auth/signup').send({
         name: 'Player',
         email: 'existing@example.com',
-        password: 'ValidPassword!1',
+        password: 'Maple-river-dusk-orbit',
       });
 
       assert.equal(res.status, 409);
@@ -171,7 +188,7 @@ describe('auth API routes', () => {
       const res = await request(app).post('/api/auth/signup').send({
         name: 'Player',
         email: 'player@example.com',
-        password: 'ValidPassword!1',
+        password: 'Maple-river-dusk-orbit',
       });
 
       assert.equal(res.status, 500);
@@ -180,9 +197,16 @@ describe('auth API routes', () => {
     });
   });
 
+  it('does not expose unused email-verification routes', async () => {
+    const { app } = buildApp();
+    assert.equal((await request(app).get('/api/auth/me')).status,404);
+    assert.equal((await request(app).post('/api/auth/email-verification/request').send({})).status,404);
+    assert.equal((await request(app).post('/api/auth/email-verification/confirm').send({code:'123456'})).status,404);
+  });
+
   describe('POST /api/auth/login', () => {
-    it('returns 200 with exact { token, user: { id, name, email, role } } shape', async () => {
-      const plain = 'CorrectPassword!1';
+    it('returns 200 with exact { token, user: { id, name, email, role } } shape for legacy passwords', async () => {
+      const plain = 'oldpass';
       const passwordHash = await hashPassword(plain);
 
       const { app, jwtConfig } = buildApp({
@@ -236,7 +260,7 @@ describe('auth API routes', () => {
 
       const withRole = await request(app).post('/api/auth/login').send({
         email: 'user@example.com',
-        password: 'ValidPassword!1',
+        password: 'Maple-river-dusk-orbit',
         role: 'admin',
       });
       assert.equal(withRole.status, 400);

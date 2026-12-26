@@ -77,18 +77,18 @@ describe('Phase 9.2 rate limiting & TRUST_PROXY integration', () => {
       const ok = await request(app)
         .post('/api/auth/signup')
         .set('X-Forwarded-For', '1.2.3.4')
-        .send({ name: 'Fan', email: `fan${i}@example.com`, password: 'secret-password-123' });
+        .send({ name: 'Fan', email: `fan${i}@example.com`, password: 'Maple-river-dusk-orbit' });
       assert.equal(ok.status, 201);
     }
     const blockedSignup = await request(app)
       .post('/api/auth/signup')
       .set('X-Forwarded-For', '1.2.3.4')
-      .send({ name: 'Fan', email: 'fan3@example.com', password: 'secret-password-123' });
+      .send({ name: 'Fan', email: 'fan3@example.com', password: 'Maple-river-dusk-orbit' });
 
     assert.equal(blockedSignup.status, 429);
     assert.equal(blockedSignup.body.error.code, 'RATE_LIMITED');
     assert.ok(Number(blockedSignup.headers['retry-after']) >= 1);
-    assert.equal(JSON.stringify(blockedSignup.body).includes('secret-password-123'), false);
+    assert.equal(JSON.stringify(blockedSignup.body).includes('Maple-river-dusk-orbit'), false);
     assert.equal(JSON.stringify(blockedSignup.body).includes('fan3@example.com'), false);
     assert.equal(signupCalls, 2);
 
@@ -97,13 +97,13 @@ describe('Phase 9.2 rate limiting & TRUST_PROXY integration', () => {
       const ok = await request(app)
         .post('/api/auth/login')
         .set('X-Forwarded-For', '1.2.3.4')
-        .send({ email: 'fan0@example.com', password: 'secret-password-123' });
+        .send({ email: 'fan0@example.com', password: 'Maple-river-dusk-orbit' });
       assert.equal(ok.status, 200);
     }
     const blockedLogin = await request(app)
       .post('/api/auth/login')
       .set('X-Forwarded-For', '1.2.3.4')
-      .send({ email: 'fan0@example.com', password: 'secret-password-123' });
+      .send({ email: 'fan0@example.com', password: 'Maple-river-dusk-orbit' });
 
     assert.equal(blockedLogin.status, 429);
     assert.equal(blockedLogin.body.error.code, 'RATE_LIMITED');
@@ -114,11 +114,11 @@ describe('Phase 9.2 rate limiting & TRUST_PROXY integration', () => {
     await request(app)
       .post('/api/auth/signup')
       .set('X-Forwarded-For', '5.6.7.8')
-      .send({ name: 'Other', email: 'other@example.com', password: 'secret-password-123' });
+      .send({ name: 'Other', email: 'other@example.com', password: 'Maple-river-dusk-orbit' });
     await request(app)
       .post('/api/auth/signup')
       .set('X-Forwarded-For', '9.10.11.12')
-      .send({ name: 'Third', email: 'third@example.com', password: 'secret-password-123' });
+      .send({ name: 'Third', email: 'third@example.com', password: 'Maple-river-dusk-orbit' });
     assert.equal(signupRateLimiter.getTrackedKeyCount(), 2);
 
     // After window expires, IP 1.2.3.4 recovers cleanly.
@@ -126,7 +126,7 @@ describe('Phase 9.2 rate limiting & TRUST_PROXY integration', () => {
     const recoveredLogin = await request(app)
       .post('/api/auth/login')
       .set('X-Forwarded-For', '1.2.3.4')
-      .send({ email: 'fan0@example.com', password: 'secret-password-123' });
+      .send({ email: 'fan0@example.com', password: 'Maple-river-dusk-orbit' });
     assert.equal(recoveredLogin.status, 200);
   });
 

@@ -8,55 +8,55 @@ export const EVENT_VISUAL_MAP = Object.freeze({
     category: 'dot',
     shortLabel: '0',
     label: 'Dot',
-    badgeClass: 'border-slate-700 bg-slate-800/90 text-slate-300',
+    badgeClass: 'border-kb-line bg-kb-soft text-slate-700',
   }),
   RUN: Object.freeze({
     category: 'run',
     shortLabel: 'R',
     label: 'Run',
-    badgeClass: 'border-slate-600 bg-slate-800 text-slate-100',
+    badgeClass: 'border-kb-line bg-kb-soft text-slate-900',
   }),
   FOUR: Object.freeze({
     category: 'four',
     shortLabel: '4',
     label: 'Four',
-    badgeClass: 'border-sky-500/60 bg-sky-500/15 text-sky-300',
+    badgeClass: 'border-sky-500/60 bg-sky-500/15 text-sky-700',
   }),
   SIX: Object.freeze({
     category: 'six',
     shortLabel: '6',
     label: 'Six',
-    badgeClass: 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300',
+    badgeClass: 'border-emerald-500/60 bg-emerald-500/15 text-emerald-700',
   }),
   WICKET: Object.freeze({
     category: 'wicket',
     shortLabel: 'W',
     label: 'Wicket',
-    badgeClass: 'border-rose-500/60 bg-rose-500/15 text-rose-300',
+    badgeClass: 'border-rose-500/60 bg-rose-500/15 text-rose-700',
   }),
   WIDE: Object.freeze({
     category: 'extra',
     shortLabel: 'Wd',
     label: 'Wide',
-    badgeClass: 'border-amber-500/60 bg-amber-500/15 text-amber-300',
+    badgeClass: 'border-amber-500/60 bg-amber-500/15 text-amber-800',
   }),
   NO_BALL: Object.freeze({
     category: 'extra',
     shortLabel: 'Nb',
     label: 'No ball',
-    badgeClass: 'border-amber-500/60 bg-amber-500/15 text-amber-300',
+    badgeClass: 'border-amber-500/60 bg-amber-500/15 text-amber-800',
   }),
   BYE: Object.freeze({
     category: 'extra',
     shortLabel: 'B',
     label: 'Bye',
-    badgeClass: 'border-slate-600 bg-slate-800/80 text-slate-200',
+    badgeClass: 'border-kb-line bg-kb-soft text-slate-800',
   }),
   LEG_BYE: Object.freeze({
     category: 'extra',
     shortLabel: 'Lb',
     label: 'Leg bye',
-    badgeClass: 'border-slate-600 bg-slate-800/80 text-slate-200',
+    badgeClass: 'border-kb-line bg-kb-soft text-slate-800',
   }),
 });
 
@@ -64,7 +64,7 @@ const FALLBACK_EVENT_META = Object.freeze({
   category: 'unknown',
   shortLabel: '•',
   label: 'Ball',
-  badgeClass: 'border-slate-700 bg-slate-800/80 text-slate-300',
+  badgeClass: 'border-kb-line bg-kb-soft text-slate-700',
 });
 
 const CONNECTION_STATUS_LABELS = Object.freeze({

@@ -103,6 +103,45 @@ export function createPredictionService({
     };
   }
 
+  async function submitEventPrediction(input) {
+    return runQuerySafely(() => predQueries.createEventPredictionTx(input), 'Unable to save event prediction');
+  }
+
+  async function getUserEventPredictions({ matchId, userId }) {
+    const match = await ensureMatchExists(matchId);
+    const predictions = await runQuerySafely(
+      () => predQueries.getUserEventPredictionsForMatch(match.id, userId),
+      'Unable to load event predictions'
+    );
+    return { matchId: match.id, predictions };
+  }
+
+  async function settleCompletedEventOver(input) {
+    return runQuerySafely(() => predQueries.settleEventPredictions(input), 'Unable to settle event predictions');
+  }
+
+  async function submitCombinedPrediction(input) {
+    return runQuerySafely(() => predQueries.createCombinedPredictionTx(input), 'Unable to save combined prediction');
+  }
+
+  async function getUserCombinedPredictions({ matchId, userId }) {
+    const match = await ensureMatchExists(matchId);
+    const history = await runQuerySafely(
+      () => predQueries.getUserCombinedPredictionsForMatch(match.id, userId),
+      'Unable to load combined predictions'
+    );
+    return { matchId: match.id, roundNumber: history.round_number, predictions: history.predictions, eventPredictions: history.event_predictions };
+  }
+
+  async function getCombinedLeaderboard(matchId) {
+    const match = await ensureMatchExists(matchId);
+    const leaderboard = await runQuerySafely(
+      () => predQueries.getCombinedLeaderboardForMatch(match.id),
+      'Unable to load combined leaderboard'
+    );
+    return { matchId: match.id, leaderboard };
+  }
+
   async function getLeaderboard(matchId) {
     const match = await ensureMatchExists(matchId);
     const leaderboard = await runQuerySafely(
@@ -152,6 +191,12 @@ export function createPredictionService({
 
   return {
     submitPrediction,
+    submitEventPrediction,
+    submitCombinedPrediction,
+    getUserCombinedPredictions,
+    getCombinedLeaderboard,
+    getUserEventPredictions,
+    settleCompletedEventOver,
     getUserPredictions,
     getLeaderboard,
     settleCompletedOver,

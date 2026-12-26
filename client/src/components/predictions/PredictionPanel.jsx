@@ -1,10 +1,9 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { formatOverLabel } from '../../lib/formatters.js';
-import {
-  PREDICTION_BUCKETS,
-  getNextEligibleTarget,
-} from '../../hooks/usePredictions.js';
+import { getNextEligibleTarget } from '../../hooks/usePredictions.js';
+import { buildCombinedPredictionPayload, formatPredictionRange, predictionAccuracy, predictionDraftEntry, predictionOutcome, EVENT_PREDICTION_OPTIONS, formatPredictionEvent, mergePredictionHistory } from '../../lib/predictionEntry.js';
 import { getInningsViewModel } from '../../lib/matchState.js';
+import { getInningsLabel } from '../../lib/matchPresentation.js';
 import StatusBanner from '../ui/StatusBanner.jsx';
 
 /**
@@ -14,13 +13,17 @@ import StatusBanner from '../ui/StatusBanner.jsx';
  * - Guides signed-out users to the existing AuthModal.
  */
 export default function PredictionPanel({
+  matchId,
+  fixture,
   status,
   score,
   balls,
   roundNumber = 1,
   isAuthenticated,
   onOpenAuth,
-  myPredictions,
+  myPredictions = [],
+  myEventPredictions = [],
+  historyReady = true,
   predictionsLoading,
   predictionsError,
   isSubmitting,
@@ -32,14 +35,16 @@ export default function PredictionPanel({
   onClearSuccess,
 }) {
   const headingId = useId();
-  const radioGroupName = useId();
-  const [selectedBucket, setSelectedBucket] = useState('6-10');
+  const estimateId = useId();
+  const estimateHelpId = useId();
+  const eventGroupId = useId();
+  const [draft, setDraft] = useState({ targetKey: '', value: '', event: null });
 
   const latestBall = Array.isArray(balls) && balls.length > 0 ? balls[0] : null;
   const viewModel = useMemo(() => getInningsViewModel(score), [score]);
   const isMatchComplete = Boolean(viewModel?.isMatchComplete);
   const target = useMemo(
-    () => getNextEligibleTarget({ status, score, balls }),
+    () => status === 'connected' ? getNextEligibleTarget({ status, score, balls }) : null,
     [status, score, balls]
   );
 
@@ -49,6 +54,13 @@ export default function PredictionPanel({
       : [],
     [myPredictions, roundNumber]
   );
+
+  const accuracy = useMemo(() => predictionAccuracy(roundPredictions), [roundPredictions]);
+  const history = useMemo(() => mergePredictionHistory(roundPredictions, myEventPredictions, roundNumber),
+    [roundPredictions, myEventPredictions, roundNumber]);
+  const eventPoints = history.reduce((sum, row) => sum + (row.event?.scored_at ? row.event.points : 0), 0);
+  const runPoints = history.reduce((sum, row) => sum + (row.run?.scored_at ? row.run.points : 0), 0);
+  const existingEvent = target && history.find(row => row.innings === target.innings && row.over_number === target.over)?.event;
 
   const existingForTarget = useMemo(() => {
     if (!target || !isAuthenticated) {
@@ -62,9 +74,14 @@ export default function PredictionPanel({
   }, [target, isAuthenticated, roundPredictions]);
 
   const targetKey = target ? `${roundNumber}:${target.innings}:${target.over}` : 'none';
+  const estimateValue = draft.targetKey === targetKey ? draft.value : '';
+  const eventChoice = draft.targetKey === targetKey ? draft.event : null;
+  const entry = predictionDraftEntry(draft, targetKey);
+  const invalidEstimate = estimateValue !== '' && !entry;
   useEffect(() => {
     // Clear stale "Saved" banner when the target over advances, but preserve
-    // any rejection error (e.g. 409 race) and the user's selected bucket draft.
+    // any rejection error (e.g. 409 race). A run draft is bound to its target
+    // and never carried automatically into a different over or match.
     if (typeof onClearSuccess === 'function') {
       onClearSuccess();
     }
@@ -72,54 +89,53 @@ export default function PredictionPanel({
 
   async function handleSubmit(event) {
     event.preventDefault();
-    if (!isAuthenticated || !target || existingForTarget || isSubmitting) {
+    if (!isAuthenticated || status !== 'connected' || !target || existingForTarget || isSubmitting || !historyReady || predictionsError) {
       return;
     }
-    await onSubmitPrediction({
-      innings: target.innings,
-      over: target.over,
-      bucket: selectedBucket,
-    });
+    const payload = buildCombinedPredictionPayload(target, targetKey, existingEvent ? { ...draft, event: null } : draft, roundNumber);
+    if (payload) await onSubmitPrediction(payload);
   }
 
   return (
     <section
       id="section-predict"
       aria-labelledby={headingId}
-      className="scroll-mt-32 rounded-2xl border border-slate-800 bg-slate-900/75 p-5 shadow-lg shadow-black/20 lg:scroll-mt-20"
+      className="scroll-mt-32 rounded-lg border border-kb-line bg-white p-4 sm:p-5 lg:scroll-mt-20"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-emerald-300">
-            Predictions
-          </p>
-          <h2 id={headingId} className="mt-1 text-lg font-semibold text-white">
+          <h2 id={headingId} className="mt-1 text-lg font-semibold text-slate-900">
             Predict Next Over
           </h2>
         </div>
         {target && (
-          <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200">
-            Inn {target.innings} · {formatOverLabel(target.over)}
+          <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-700">
+            {getInningsLabel(matchId, target.innings, true, fixture)} · {formatOverLabel(target.over)}
           </span>
         )}
       </div>
 
-      {/* Verified backend scoring rules */}
-      <p className="mt-2.5 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs leading-5 text-slate-300">
-        <strong className="text-white">Scoring:</strong> Exact bucket ={' '}
-        <span className="font-mono font-semibold text-emerald-300">10 pts</span> ·
-        Adjacent ={' '}
-        <span className="font-mono font-semibold text-sky-300">3 pts</span> ·
-        Other = <span className="font-mono text-slate-400">0 pts</span>. One prediction per
-        over; locks when the over starts.
-      </p>
+      <div className="mt-2.5 rounded-lg border border-kb-line bg-kb-soft px-3 py-3 text-xs text-slate-700">
+        <div className="grid grid-cols-3 gap-2">
+          <div><strong className="block text-emerald-700">+10 pts</strong>Correct range</div>
+          <div><strong className="block text-sky-700">+3 pts</strong>Near miss</div>
+          <div><strong className="block text-slate-700">0 pts</strong>Other miss</div>
+        </div>
+        <details className="mt-1">
+          <summary className="min-h-[40px] cursor-pointer py-3 font-medium text-slate-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600">How scoring works</summary>
+          <p className="leading-5">Contest rules score the ranges 0–5, 6–10 and 11+. A near miss is an adjacent, incorrect range that earns partial credit. Only a matching range counts as correct.</p>
+          <p className="mt-1 leading-5">Example: if the actual over scores 8 runs, a 5-run estimate (range 0–5) is a near miss and a 9-run estimate (range 6–10) is correct.</p>
+          <p className="mt-1 leading-5">An optional event earns 5 points if it occurs at least once in the over, otherwise 0. Four and Six mean recorded FOUR and SIX events, not runs added as extras. Event points are added to runs points on the combined leaderboard.</p>
+          <p className="mt-1 leading-5">One prediction per over; entries lock when its first delivery starts, including wides and no-balls. Results settle when the over or innings ends.</p>
+        </details>
+      </div>
 
       {/* Current over status */}
       {latestBall && (
-        <p className="mt-3 text-xs text-slate-400">
+        <p className="mt-3 text-xs text-slate-600">
           Current:{' '}
-          <span className="font-medium text-slate-200">
-            Innings {latestBall.innings}, {formatOverLabel(latestBall.over_number)}
+          <span className="font-medium text-slate-800">
+            {getInningsLabel(matchId, latestBall.innings, false, fixture)}, {formatOverLabel(latestBall.over_number)}
           </span>{' '}
           (locked).
         </p>
@@ -127,9 +143,9 @@ export default function PredictionPanel({
 
       {!target ? (
         <div className="mt-4 space-y-3">
-          <div className="rounded-xl border border-dashed border-slate-700/80 bg-slate-950/40 p-4 text-sm text-slate-400">
+          <div className="rounded-lg border border-dashed border-kb-line bg-kb-soft p-4 text-sm text-slate-600">
             {isMatchComplete
-              ? 'Match completed — predictions are closed. Predictions reopen when the next demo round starts.'
+              ? 'Match completed — predictions are closed. Predictions reopen when the next match starts.'
               : status === 'connected'
                 ? 'No upcoming eligible over is currently available for predictions.'
                 : 'Waiting for live match state to determine the next eligible over.'}
@@ -143,18 +159,18 @@ export default function PredictionPanel({
           )}
         </div>
       ) : !isAuthenticated ? (
-        <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/55 p-4">
-          <p className="text-sm text-slate-300">
-            Sign in to predict runs in{' '}
-            <span className="font-semibold text-white">
-              Innings {target.innings}, {formatOverLabel(target.over)}
+        <div className="mt-4 rounded-lg border border-kb-line bg-kb-soft p-4">
+          <p className="text-sm text-slate-700">
+            Sign in to predict runs and events in{' '}
+            <span className="font-semibold text-slate-900">
+              {getInningsLabel(matchId, target.innings, false, fixture)}, {formatOverLabel(target.over)}
             </span>
             .
           </p>
           <button
             type="button"
             onClick={onOpenAuth}
-            className="mt-3 inline-flex min-h-[42px] items-center justify-center rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 transition-colors hover:bg-emerald-400"
+            className="mt-3 inline-flex min-h-[42px] items-center justify-center rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-emerald-800"
           >
             Sign in to submit predictions
           </button>
@@ -164,76 +180,89 @@ export default function PredictionPanel({
           {existingForTarget ? (
             <div
               role="status"
-              className="rounded-xl border border-emerald-500/35 bg-emerald-950/35 p-3.5 text-sm text-emerald-100"
+              className="rounded-lg border border-emerald-500/35 bg-emerald-50 p-3.5 text-sm text-emerald-700"
             >
               You predicted{' '}
-              <span className="font-mono font-bold text-white">
-                {existingForTarget.bucket} runs
+              <span className="font-mono font-bold text-slate-900">
+                {formatPredictionRange(existingForTarget.bucket)} runs
               </span>{' '}
-              for Innings {target.innings}, {formatOverLabel(target.over)}.
+              for {getInningsLabel(matchId, target.innings, false, fixture)}, {formatOverLabel(target.over)}.
+              <p className="mt-1 font-medium">Event: {existingEvent ? formatPredictionEvent(existingEvent.event_type) : 'Skipped'}</p>
             </div>
+          ) : predictionsError ? (
+            <div className="rounded-lg bg-kb-soft p-3 text-sm text-slate-700">Refresh your prediction history before submitting.</div>
+          ) : !historyReady ? (
+            <p role="status" className="text-sm text-slate-600">Checking your predictions for this match…</p>
           ) : (
             <>
               <fieldset disabled={isSubmitting}>
-                <legend className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                  Run bucket for Innings {target.innings}, {formatOverLabel(target.over)}
-                </legend>
-                <div className="mt-2 grid grid-cols-3 gap-1.5 sm:gap-2">
-                  {PREDICTION_BUCKETS.map((option) => {
-                    const checked = selectedBucket === option.value;
-                    const compactLabel = option.value.replace('-', '–');
-                    return (
-                      <label
-                        key={option.value}
-                        className={`relative flex min-h-[48px] cursor-pointer items-center justify-center gap-1 rounded-xl border px-1.5 py-2.5 text-center font-semibold transition-colors has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-emerald-400 sm:gap-1.5 sm:px-2 ${
-                          checked
-                            ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100'
-                            : 'border-slate-700 bg-slate-950/60 text-slate-300 hover:border-slate-500 hover:text-white'
-                        } ${isSubmitting ? 'cursor-not-allowed opacity-60' : ''}`}
-                      >
-                        <input
-                          type="radio"
-                          name={radioGroupName}
-                          value={option.value}
-                          checked={checked}
-                          onChange={() => {
-                            setSelectedBucket(option.value);
-                            onClearFeedback?.();
-                          }}
-                          className="sr-only"
-                        />
-                        {checked && (
-                          <svg
-                            aria-hidden="true"
-                            className="h-3.5 w-3.5 shrink-0 text-emerald-300"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2.8"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          >
-                            <path d="m5 13 4 4L19 7" />
-                          </svg>
-                        )}
-                        <span className="whitespace-nowrap font-mono text-xs sm:text-sm">
-                          {compactLabel}
-                          <span className="sr-only sm:not-sr-only"> runs</span>
-                        </span>
-                      </label>
-                    );
-                  })}
+                <label htmlFor={estimateId} className="block text-sm font-semibold text-slate-900">
+                  How many runs will be scored?
+                </label>
+                <div className="mt-2 flex items-center gap-3">
+                  <input
+                    id={estimateId}
+                    name="runEstimate"
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]+"
+                    maxLength={16}
+                    required
+                    autoComplete="off"
+                    placeholder="e.g. 8"
+                    value={estimateValue}
+                    aria-describedby={estimateHelpId}
+                    aria-invalid={invalidEstimate}
+                    onChange={(event) => {
+                      setDraft({ targetKey, value: event.target.value, event: eventChoice });
+                      onClearFeedback?.();
+                    }}
+                    className="min-h-[48px] min-w-0 w-full rounded-lg border border-kb-line bg-white px-3 text-base font-semibold tabular-nums text-slate-900 placeholder:font-normal placeholder:text-slate-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 disabled:opacity-60"
+                  />
+                  <span className="shrink-0 text-sm font-medium text-slate-600">runs</span>
+                </div>
+                <div id={estimateHelpId} className="mt-2 rounded-lg border border-kb-line bg-kb-soft p-3 text-xs leading-5 text-slate-700" aria-live="polite">
+                  {invalidEstimate ? (
+                    <p className="font-medium text-rose-700">Enter a non-negative whole number.</p>
+                  ) : entry ? (
+                    <p className="font-semibold text-emerald-800">Your entry: {entry.runs} runs → {formatPredictionRange(entry.bucket)} runs</p>
+                  ) : (
+                    <p>Enter your own estimate for the upcoming over, including extras.</p>
+                  )}
+                  <p>Official scoring is based on the submitted range, not the exact number.</p>
                 </div>
               </fieldset>
 
+              {existingEvent ? (
+                <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Event already saved: {formatPredictionEvent(existingEvent.event_type)}. Add your runs estimate above.</p>
+              ) : (
+                <fieldset disabled={isSubmitting}>
+                  <legend className="text-sm font-semibold text-slate-900">What event do you expect? <span className="font-normal text-slate-500">(optional)</span></legend>
+                  <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                    {[...EVENT_PREDICTION_OPTIONS, [null, 'Skip event']].map(([value, label]) => (
+                      <label key={value ?? 'skip'} className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium focus-within:ring-2 focus-within:ring-emerald-600 ${eventChoice === value ? 'border-emerald-600 bg-emerald-50 text-emerald-800' : 'border-kb-line text-slate-700'}`}>
+                        <input type="radio" name={eventGroupId} value={value ?? ''} checked={eventChoice === value}
+                          onChange={() => { setDraft({ targetKey, value: estimateValue, event: value }); onClearFeedback?.(); }}
+                          className="accent-emerald-700" />
+                        {label}
+                      </label>
+                    ))}
+                  </div>
+                  <p className="mt-2 text-xs leading-5 text-slate-600">If your selected event happens in this over: +5. Otherwise: 0.</p>
+                </fieldset>
+              )}
+              <div className="flex items-center justify-between rounded-lg bg-kb-soft px-3 py-2 text-sm text-slate-700">
+                <span>Maximum possible points</span>
+                <strong className="text-base tabular-nums text-emerald-700">{eventChoice || existingEvent ? 15 : 10}</strong>
+              </div>
               <button
                 type="submit"
-                disabled={isSubmitting}
-                className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition-colors hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
+                disabled={isSubmitting || !entry}
+                className="inline-flex min-h-[44px] w-full items-center justify-center rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {isSubmitting
                   ? 'Submitting...'
-                  : `Lock in ${selectedBucket} for ${formatOverLabel(target.over)}`}
+                  : 'Lock in prediction'}
               </button>
             </>
           )}
@@ -257,21 +286,21 @@ export default function PredictionPanel({
 
       {/* Authenticated personal prediction history */}
       {isAuthenticated && (
-        <div className="mt-5 border-t border-slate-800 pt-4">
+        <div className="mt-5 border-t border-kb-line pt-4">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-white">My Predictions</h3>
+            <h3 className="text-sm font-semibold text-slate-900">My Predictions</h3>
             <button
               type="button"
               onClick={() => onRefreshPredictions?.()}
               disabled={predictionsLoading}
-              className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+              className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-kb-line bg-kb-soft px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-kb-soft disabled:opacity-50"
             >
               Refresh
             </button>
           </div>
 
           {predictionsLoading ? (
-            <p className="mt-3 text-sm text-slate-400">Loading your predictions...</p>
+            <p className="mt-3 text-sm text-slate-600">Loading your predictions...</p>
           ) : predictionsError ? (
             <StatusBanner
               variant="error"
@@ -280,62 +309,62 @@ export default function PredictionPanel({
               onRetry={() => onRefreshPredictions?.()}
               className="mt-3"
             />
-          ) : roundPredictions.length === 0 ? (
-            <p className="mt-3 rounded-xl border border-dashed border-slate-700/80 bg-slate-950/40 p-3 text-center text-xs text-slate-400">
+          ) : !historyReady ? (
+            <p role="status" className="mt-3 text-sm text-slate-600">Loading this match’s predictions…</p>
+          ) : history.length === 0 ? (
+            <p className="mt-3 rounded-lg border border-dashed border-kb-line bg-kb-soft p-3 text-center text-xs text-slate-600">
               You have not submitted any predictions for this match yet.
             </p>
           ) : (
-            <ul
-              aria-label="Your prediction history"
-              className="mt-3 max-h-60 space-y-2 overflow-y-auto pr-1"
-            >
-              {[...roundPredictions].reverse().map((p) => {
-                const isScored = p.scored_at !== null && p.scored_at !== undefined;
-                return (
-                  <li
-                    key={p.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/90 bg-slate-950/60 px-3 py-2 text-xs"
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-white">
-                        {formatOverLabel(p.over_number)}
-                      </span>
-                      <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
-                        Inn {p.innings}
-                      </span>
-                      <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono font-medium text-slate-200">
-                        {p.bucket}
-                      </span>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
-                      {isScored ? (
-                        <>
-                          <span className="text-slate-400">
-                            {p.actual_runs}r ({p.actual_bucket})
-                          </span>
-                          <span
-                            className={`rounded-full border px-2 py-0.5 font-semibold ${
-                              p.points === 10
-                                ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300'
-                                : p.points === 3
-                                  ? 'border-sky-500/45 bg-sky-500/15 text-sky-300'
-                                  : 'border-slate-700 bg-slate-800 text-slate-300'
-                            }`}
-                          >
-                            +{p.points} pts
-                          </span>
-                        </>
-                      ) : (
-                        <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 font-medium text-amber-300">
-                          Pending
-                        </span>
+            <>
+              <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg bg-kb-soft px-3 py-2 text-xs text-slate-600">
+                <div>Runs points<strong className="block text-lg tabular-nums text-slate-900">{runPoints}</strong></div>
+                <div>Event points<strong className="block text-lg tabular-nums text-slate-900">{eventPoints}</strong></div>
+                <div>This match<strong className="block text-lg tabular-nums text-emerald-700">{runPoints + eventPoints}</strong></div>
+              </div>
+              <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-600">
+                <span><strong className="text-emerald-700">{accuracy.correct}</strong> correct</span>
+                <span><strong className="text-sky-700">{accuracy.near}</strong> near misses</span>
+                <span><strong className="text-slate-900">{accuracy.miss}</strong> missed</span>
+                <span><strong className="text-slate-900">{accuracy.pending}</strong> pending</span>
+              </div>
+              <ul
+                aria-label="Your prediction history"
+                className="mt-3 max-h-60 space-y-2 overflow-y-auto pr-1"
+              >
+                {[...history].reverse().map((row) => {
+                  const p = row.run;
+                  const event = row.event;
+                  const outcome = p ? predictionOutcome(p) : null;
+                  const allScored = (!p || p.scored_at) && (!event || event.scored_at);
+                  const points = (p?.scored_at ? p.points : 0) + (event?.scored_at ? event.points : 0);
+                  return (
+                    <li key={row.key} className="rounded-lg border border-kb-line bg-kb-soft px-3 py-2.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-900">{getInningsLabel(matchId, row.innings, true, fixture)} · {formatOverLabel(row.over_number)}</span>
+                        <span className="font-semibold tabular-nums text-emerald-700">{allScored ? `${points} pts total` : 'Pending'}</span>
+                      </div>
+                      {p && (
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-slate-700">Runs: {formatPredictionRange(p.bucket)}{p.scored_at && ` · Actual ${p.actual_runs} (${formatPredictionRange(p.actual_bucket)})`}</span>
+                          {p.scored_at ? (
+                            <span className={`rounded-full border px-2 py-0.5 font-semibold ${outcome.kind === 'correct' ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-700' : outcome.kind === 'near' ? 'border-sky-500/45 bg-sky-500/15 text-sky-700' : 'border-kb-line text-slate-700'}`}>
+                              {outcome.label} · {p.points > 0 ? '+' : ''}{p.points} pts
+                            </span>
+                          ) : <span className="text-slate-600">Awaiting result</span>}
+                        </div>
                       )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
+                      {event ? (
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-slate-700">Event: {formatPredictionEvent(event.event_type)}</span>
+                          <span className={event.scored_at && event.points ? 'font-semibold text-emerald-700' : 'text-slate-600'}>{event.scored_at ? event.points ? 'Correct · +5 pts' : 'Incorrect · 0 pts' : 'Awaiting result'}</span>
+                        </div>
+                      ) : <p className="mt-1 text-slate-500">Event: Skipped</p>}
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
           )}
         </div>
       )}

@@ -498,8 +498,8 @@ describe('summarizeInnings provider support', () => {
     assert.ok(s1.includes('Innings 1'));
     assert.ok(s1.includes('20/2'));
     assert.ok(s1.includes('2 fours and 1 six'));
-    assert.ok(s1.includes('over 0 (13 runs)'));
-    assert.ok(s1.includes('over 1 (7 runs)'));
+    assert.ok(s1.includes('over 1 (13 runs)'));
+    assert.ok(s1.includes('over 2 (7 runs)'));
     assert.ok(s1.includes('wicket clusters'));
 
     const emptyCtx = createInningsSummarySampleContext({

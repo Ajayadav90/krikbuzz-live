@@ -1,4 +1,5 @@
-import { EVENT_TYPES } from '../domain/cricketRules.js';
+import { getDemoFixture } from '../domain/demoLeague.js';
+import { EVENT_TYPES, T20_OVERS, BALLS_PER_OVER } from '../domain/cricketRules.js';
 
 export const DEFAULT_INTERVAL_MS = 3000;
 export const MAX_WICKETS = 10;
@@ -60,7 +61,7 @@ function extractCurrentInningsWickets(score) {
   if (
     inningsNumber === 1 &&
     Number.isInteger(inn1?.wickets) &&
-    inn1.wickets >= MAX_WICKETS &&
+    (inn1.wickets >= MAX_WICKETS || (score.max_overs === T20_OVERS && inn1.legal_balls >= T20_OVERS * BALLS_PER_OVER)) &&
     inn2 &&
     inn2.total_deliveries === 0
   ) {
@@ -86,7 +87,8 @@ function isScoreCompleted(score) {
   if (!inn2 || !Number.isInteger(inn2.total_deliveries) || inn2.total_deliveries <= 0) {
     return false;
   }
-  if (Number.isInteger(inn2.wickets) && inn2.wickets >= MAX_WICKETS) {
+  if ((Number.isInteger(inn2.wickets) && inn2.wickets >= MAX_WICKETS) ||
+      (score.max_overs === T20_OVERS && inn2.legal_balls >= T20_OVERS * BALLS_PER_OVER)) {
     return true;
   }
   if (
@@ -113,9 +115,9 @@ function buildDeliveryFields(eventType, rng) {
       };
     }
     case EVENT_TYPES.FOUR:
-      return { event_type: eventType, runs: 4, extras: 0, commentary: 'Driven away for FOUR!' };
+      return { event_type: eventType, runs: 4, extras: 0, commentary: 'Four runs! A boundary.' };
     case EVENT_TYPES.SIX:
-      return { event_type: eventType, runs: 6, extras: 0, commentary: 'Smoked over the rope for SIX!' };
+      return { event_type: eventType, runs: 6, extras: 0, commentary: 'Six runs! The ball goes for six.' };
     case EVENT_TYPES.WICKET:
       return { event_type: eventType, runs: 0, extras: 0, commentary: 'WICKET! Big breakthrough.' };
     case EVENT_TYPES.WIDE:
@@ -249,7 +251,10 @@ export function createBallSimulator({
           if (isScoreCompleted(result.score) && entry.matchId === loopMatchId) {
             // The final delivery has been persisted, broadcast and settled before rollover.
             const nextRound = await matchService.restartDemoRound();
-            if (nextRound) onRoundStarted({ matchId: entry.matchId, roundNumber: nextRound.round_number, lastSeq: result.ball.seq });
+            if (nextRound) onRoundStarted({
+              matchId: entry.matchId, roundNumber: nextRound.round_number, lastSeq: result.ball.seq,
+              fixture: getDemoFixture(nextRound.fixture_index), previousResult: result.score.result ?? null,
+            });
             entry.lastWickets = 0;
             return;
           }

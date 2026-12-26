@@ -14,6 +14,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const CLIENT_SRC = path.resolve(__dirname, '../src');
 
+let moduleId = 0;
 async function loadComponent(relativePath, { stubReact } = {}) {
   const entry = path.join(CLIENT_SRC, relativePath);
   const plugins = [
@@ -93,7 +94,7 @@ async function loadComponent(relativePath, { stubReact } = {}) {
   }
   const code = result.outputFiles[0].text;
   const mod = await import(
-    `data:text/javascript;base64,${Buffer.from(code, 'utf8').toString('base64')}`
+    `data:text/javascript;base64,${Buffer.from(code, 'utf8').toString('base64')}#${++moduleId}`
   );
   return mod.default;
 }
@@ -187,13 +188,14 @@ function createAuthModalHarness() {
 
   function render(Component, props) {
     let passes = 0;
+    let tree;
     do {
       dirty = false;
       stateIdx = 0;
       refIdx = 0;
       effectIdx = 0;
       idCounter = 0;
-      const tree = Component(props);
+      tree = Component(props);
       // Clear name ref if unmounted in login mode.
       nameEl.mounted = false;
       if (refs[1]) refs[1].current = null;
@@ -206,13 +208,14 @@ function createAuthModalHarness() {
       }
       passes += 1;
     } while (dirty && passes < 10);
+    return tree;
   }
 
   return { react, render, focusLog, dialogEl };
 }
 
 describe('Phase 10.4 accessibility & touch-target polish', () => {
-  it('adds visible keyboard focus ring class to PredictionPanel radio cards and >=40px Refresh button', async () => {
+  it('adds visible keyboard focus ring class to PredictionPanel run estimate input and >=40px Refresh button', async () => {
     const PredictionPanel = await loadComponent('components/predictions/PredictionPanel.jsx');
     const html = renderToStaticMarkup(
       React.createElement(PredictionPanel, {
@@ -229,8 +232,8 @@ describe('Phase 10.4 accessibility & touch-target polish', () => {
       })
     );
 
-    assert.match(html, /has-\[:focus-visible\]:outline-2/);
-    assert.match(html, /has-\[:focus-visible\]:outline-emerald-400/);
+    assert.match(html, /focus-visible:outline-2/);
+    assert.match(html, /focus-visible:outline-emerald-600/);
     assert.match(html, /min-h-\[40px\] min-w-\[40px\][^>]*>Refresh</);
   });
 
@@ -240,7 +243,7 @@ describe('Phase 10.4 accessibility & touch-target polish', () => {
       React.createElement(MobileTabs, { activeTab: 'predict', onChange: () => {} })
     );
 
-    for (const id of ['live', 'predict', 'chat', 'ai']) {
+    for (const id of ['live', 'overs', 'predict', 'chat', 'ai']) {
       assert.match(html, new RegExp(`id="tab-${id}"`));
       assert.match(html, new RegExp(`aria-controls="panel-${id}"`));
     }
@@ -251,7 +254,7 @@ describe('Phase 10.4 accessibility & touch-target polish', () => {
     assert.match(appSource, /matchMedia\('\(min-width: 1024px\)'\)/);
     assert.match(appSource, /role:\s*'tabpanel'/);
     assert.match(appSource, /'aria-labelledby':\s*`tab-\$\{tabId\}`/);
-    for (const id of ['live', 'predict', 'chat', 'ai']) {
+    for (const id of ['live', 'overs', 'predict', 'chat', 'ai']) {
       assert.match(appSource, new RegExp(`getPanelAriaProps\\('${id}'\\)`));
     }
     assert.match(appSource, /scroll-mt-32[^>]*lg:scroll-mt-20/);
@@ -343,6 +346,74 @@ describe('Phase 10.4 accessibility & touch-target polish', () => {
       );
       assert.match(html, /role="alert"/);
       assert.doesNotMatch(html, /aria-live=/);
+    }
+  });
+});
+
+describe('Phase 13.2 account & theme', () => {
+  it('signup accepts an eligible eight-character password, validates confirmation and closes on completion', async () => {
+    const harness = createAuthModalHarness();
+    const AuthModal = await loadComponent('components/auth/AuthModal.jsx',{stubReact:harness.react});
+    let completed = 0;
+    const props = { isOpen:true, initialMode:'signup',onClose:()=>completed++ };
+    const render = () => harness.render(AuthModal,props);
+    const flatten = node => !node || typeof node !== 'object' ? [] : Array.isArray(node) ? node.flatMap(flatten) : typeof node.type === 'function' ? flatten(node.type(node.props)) : [node,...flatten(node.props?.children)];
+    const find = (tree,predicate) => flatten(tree).find(predicate);
+    let tree = render();
+    assert.ok(!find(tree,n=>typeof n.props?.children==='string' && /verify your email/i.test(n.props.children)));
+    for (const [name,value] of [['name','Fan'],['email','fan@example.test'],['password','Q7m!3Kp2'],['confirmPassword','bad-confirmation']]) {
+      find(tree,n=>n.type==='input'&&n.props.name===name).props.onChange({target:{value}});
+      tree=render();
+    }
+    const show=find(tree,n=>n.type==='button'&&n.props['aria-label']==='Show password');
+    assert.ok(find(show,n=>n.type==='svg' && n.props['aria-hidden']==='true'));
+    show.props.onClick(); tree=render();
+    assert.equal(find(tree,n=>n.type==='input'&&n.props.name==='password').props.type,'text');
+    assert.equal(find(tree,n=>n.type==='input'&&n.props.name==='confirmPassword').props.type,'password');
+    const hide = find(tree,n=>n.type==='button'&&n.props['aria-label']==='Hide password');
+    assert.ok(find(hide,n=>n.type==='svg'));
+    hide.props.onClick(); tree=render();
+    assert.equal(find(tree,n=>n.type==='input'&&n.props.name==='password').props.type,'password');
+    find(tree,n=>n.type==='button'&&n.props['aria-label']==='Show confirmation password').props.onClick();
+    tree=render();
+    assert.equal(find(tree,n=>n.type==='input'&&n.props.name==='confirmPassword').props.type,'text');
+    await find(tree,n=>n.type==='form').props.onSubmit({preventDefault(){}});
+    tree=render();
+    assert.equal(completed,0);
+    assert.ok(find(tree,n=>n.props?.children==='Passwords must match.'));
+    find(tree,n=>n.type==='input'&&n.props.name==='confirmPassword').props.onChange({target:{value:'Q7m!3Kp2'}});
+    tree=render();
+    for(const name of ['password','confirmPassword']) {
+      find(tree,n=>n.type==='input'&&n.props.name===name).props.onChange({target:{value:'Password123456789!'}});
+      tree=render();
+    }
+    assert.ok(find(tree,n=>n.props?.children==='Weak password'));
+    await find(tree,n=>n.type==='form').props.onSubmit({preventDefault(){}});
+    assert.equal(completed,0);
+    tree=render();
+    for(const name of ['password','confirmPassword']) {
+      find(tree,n=>n.type==='input'&&n.props.name===name).props.onChange({target:{value:'Q7m!3Kp2'}});
+      tree=render();
+    }
+    assert.ok(find(tree,n=>n.props?.children==='Meets requirements'));
+    await find(tree,n=>n.type==='form').props.onSubmit({preventDefault(){}});
+    assert.equal(completed,1);
+  });
+
+  it('account panel displays identity without email verification prompts or OTP controls', async () => {
+    const Account=await loadComponent('components/auth/AccountModal.jsx');
+    const html=renderToStaticMarkup(React.createElement(Account,{isOpen:true,user:{name:'Fan',email:'fan@example.test'},onClose:()=>{}}));
+    assert.match(html,/My account/);
+    assert.match(html,/fan@example\.test/);
+    assert.doesNotMatch(html,/verification|verify email|one-time-code|OTP|<input/i);
+  });
+
+  it('header shows an accessible toggle reflecting the selected theme and a profile button for signed-in fans',async()=>{
+    const Header=await loadComponent('components/layout/AppHeader.jsx');
+    for (const theme of ['light','dark']) {
+      const html=renderToStaticMarkup(React.createElement(Header,{user:{name:'Fan'},isAuthenticated:true,theme,onToggleTheme:()=>{},onOpenAccount:()=>{},onLogout:()=>{}}));
+      assert.match(html,new RegExp('aria-label="Switch to '+(theme==='dark'?'light':'dark')+' theme"'));
+      assert.match(html,/aria-label="Open my account"/);
     }
   });
 });

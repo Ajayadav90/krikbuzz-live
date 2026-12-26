@@ -219,6 +219,8 @@ function jsonResponse(body, { status = 200, headers = {} } = {}) {
   };
 }
 
+let testModuleId = 0;
+
 async function loadClientModule(entryPath, { react, jsxRuntime } = {}) {
   const plugins = [
     {
@@ -278,7 +280,8 @@ async function loadClientModule(entryPath, { react, jsxRuntime } = {}) {
   globalThis.__TEST_REACT__ = react ?? jsxRuntime;
   const code = result.outputFiles[0].text;
   const dataUrl = `data:text/javascript;base64,${Buffer.from(code, 'utf8').toString('base64')}`;
-  return import(dataUrl);
+  // Each test has its own hook runtime; do not reuse a cached bundled module.
+  return import(dataUrl + `#${++testModuleId}`);
 }
 
 function createFakeTimers() {
@@ -666,6 +669,47 @@ describe('Phase 9.5.1 regression tests', () => {
       await Promise.resolve();
       state = harness.flush();
       assert.equal(state.myPredictions[0].id, 'p-new');
+    } finally {
+      harness.unmount();
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+describe('Unified prediction hook', () => {
+  it('submits both choices once and refreshes combined (not official-only) data on a leaderboard notification', async () => {
+    const harness = createReactHarness();
+    const originalFetch = globalThis.fetch;
+    const calls = [];
+    let total = 0;
+    globalThis.fetch = async (url, options = {}) => {
+      const pathname = String(url);
+      calls.push([pathname, options.method, options.body]);
+      if (pathname.endsWith('/combined-leaderboard')) return jsonResponse({ leaderboard:[{ total_points:total,run_points: Math.min(total,10),event_points:Math.max(0,total-10) }] });
+      if (pathname.endsWith('/combined-predictions/me')) return jsonResponse({ roundNumber:2,predictions:[{ id:'r' }],eventPredictions:[{ id:'e' }] });
+      if (pathname.endsWith('/combined-predictions') && options.method === 'POST') return jsonResponse({ prediction:{ id:'r' },eventPrediction:{ id:'e' } });
+      throw new Error('Unexpected legacy-only request: '+pathname);
+    };
+    try {
+      const mod = await loadClientModule(path.join(CLIENT_SRC, 'hooks/usePredictions.js'), { react:harness.react });
+      let state = harness.render(() => mod.usePredictions({ matchId:'demo',isAuthenticated:true,userId:'fan',combined:true }));
+      const payload = { innings:1,over:0,bucket:'6-10',roundNumber:2,event:'SIX' };
+      const result = await state.submitPrediction(payload);
+      assert.equal(result.ok,true);
+      state = harness.flush();
+      assert.equal(state.historyReady,true);
+      assert.equal(state.historyRound,2);
+      assert.equal(state.myEventPredictions[0].id,'e');
+      const posts = calls.filter(([,method])=>method==='POST');
+      assert.equal(posts.length,1);
+      assert.deepEqual(JSON.parse(posts[0][2]),payload);
+      total = 15;
+      state.applyLeaderboardEvent({ leaderboard:[{ total_points:10 }], innings:1, over:0, actualRuns:6, actualBucket:'6-10' });
+      // The live message carries only official points. Fetch must select combined endpoint.
+      await state.refreshLeaderboard();
+      state = harness.flush();
+      assert.equal(state.leaderboard[0].total_points,15);
+      assert.ok(calls.every(([url])=>url.includes('/combined-')));
     } finally {
       harness.unmount();
       globalThis.fetch = originalFetch;

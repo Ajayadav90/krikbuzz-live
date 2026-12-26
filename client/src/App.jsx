@@ -8,21 +8,27 @@ import { useAiAssistant } from './hooks/useAiAssistant.js';
 import AppHeader from './components/layout/AppHeader.jsx';
 import MobileTabs, { DEFAULT_TABS } from './components/layout/MobileTabs.jsx';
 import StatusBanner from './components/ui/StatusBanner.jsx';
+import PreviousResultCard from './components/match/PreviousResultCard.jsx';
 import ScoreHero from './components/match/ScoreHero.jsx';
 import BallFeed from './components/match/BallFeed.jsx';
 import OverBreakdown from './components/match/OverBreakdown.jsx';
+import PlayerScorecard from './components/match/PlayerScorecard.jsx';
+import { readPublicScore, savePublicScore } from './lib/offlineScorecard.js';
+import { getMatchPresentation } from './lib/matchPresentation.js';
 import PredictionPanel from './components/predictions/PredictionPanel.jsx';
 import LeaderboardCard from './components/predictions/LeaderboardCard.jsx';
 import ChatPanel from './components/chat/ChatPanel.jsx';
 import AiAssistantPanel from './components/ai/AiAssistantPanel.jsx';
 import AuthModal from './components/auth/AuthModal.jsx';
+import AccountModal from './components/auth/AccountModal.jsx';
+import { applyTheme, loadTheme, saveTheme } from './lib/themePreference.js';
 
 function getConnectionBanner({ status, error, hasScore, reconnect }) {
   if (status === 'connecting') {
     return {
       variant: 'connecting',
       title: 'Connecting to live match stream',
-      message: 'Syncing persisted deliveries and subscribing to real-time updates.',
+      message: 'Fetching the latest score.',
       onRetry: null,
     };
   }
@@ -30,7 +36,7 @@ function getConnectionBanner({ status, error, hasScore, reconnect }) {
     return {
       variant: 'connecting',
       title: 'Reconnecting to live stream',
-      message: error || 'Replaying any missed deliveries automatically.',
+      message: error || 'Catching up on missed balls.',
       onRetry: reconnect,
     };
   }
@@ -54,7 +60,7 @@ function getConnectionBanner({ status, error, hasScore, reconnect }) {
     return {
       variant: 'empty',
       title: 'Connected — waiting for first delivery',
-      message: 'No balls have been persisted for this match yet. Live updates will appear automatically.',
+      message: 'Live updates will begin with the first ball.',
       onRetry: null,
     };
   }
@@ -89,27 +95,66 @@ const QUICK_SECTION_IDS = Object.freeze({
 
 function MatchWorkspace() {
   const [activeTab, setActiveTab] = useState('live');
+  const [theme, setTheme] = useState(() => loadTheme());
+  const [accountOpen, setAccountOpen] = useState(false);
   const [authModal, setAuthModal] = useState({ open: false, mode: 'login' });
   const isDesktop = useIsDesktop();
   const matchId = DEFAULT_MATCH_ID;
 
   const { user, isAuthenticated, logout, sessionNotice, clearSessionNotice } = useAuth();
-  const predictions = usePredictions({ matchId, isAuthenticated });
+  useEffect(() => {
+    applyTheme(theme);
+    saveTheme(theme);
+  }, [theme]);
+
+  useEffect(() => {
+    if (!isAuthenticated) setAccountOpen(false);
+  }, [isAuthenticated]);
+
+  const predictions = usePredictions({ matchId, isAuthenticated, userId: user?.id, combined: true });
   const chat = useChat({ matchId, isAuthenticated });
   const ai = useAiAssistant({ matchId });
 
   const leaderboardEventRef = useRef(predictions.applyLeaderboardEvent);
   leaderboardEventRef.current = predictions.applyLeaderboardEvent;
+  const eventSettlementRef = useRef(null);
+  eventSettlementRef.current = () => {
+    predictions.refreshLeaderboard();
+    predictions.refreshMyPredictions({ silent: true });
+  };
   const chatEventRef = useRef(chat.appendLiveMessage);
   chatEventRef.current = chat.appendLiveMessage;
 
-  const { status, score, balls, lastSeq, roundNumber, error, reconnect } = useMatchSocket(
+  const { status, score, balls, lastSeq, roundNumber, fixture, latestResult, error, reconnect } = useMatchSocket(
     matchId,
     {
+      onEventPredictionSettled: () => eventSettlementRef.current?.(),
       onLeaderboardEvent: (event) => leaderboardEventRef.current?.(event),
       onChatEvent: (event) => chatEventRef.current?.(event),
     }
   );
+  // Display-only public cache. Never hydrate the WS cursor or prediction eligibility
+  // from storage; the server bootstrap/replay remains authoritative.
+  const [cachedScore,setCachedScore] = useState(()=>readPublicScore(matchId));
+  useEffect(()=>{
+    if(!score || !lastSeq) return;
+    const item=savePublicScore(matchId,{score,balls,lastSeq,roundNumber,fixture,latestResult});
+    if(item) setCachedScore(item);
+  },[matchId,score,balls,lastSeq,roundNumber,fixture,latestResult]);
+  const showingSaved=!score&&status!=='connected'&&cachedScore?.matchId===matchId;
+  const displayScore=score??(showingSaved?cachedScore.score:null);
+  const displayBalls=showingSaved?cachedScore.balls:balls;
+  const displayFixture=showingSaved?cachedScore.fixture:fixture;
+  const displayRound=showingSaved?cachedScore.roundNumber:roundNumber;
+  const displaySeq=showingSaved?cachedScore.lastSeq:lastSeq;
+  // Non-ball settlement events are not replayed. Refresh standings/history on reconnect.
+  useEffect(() => {
+    if (status === 'connected') {
+      predictions.refreshLeaderboard();
+      predictions.refreshMyPredictions({ silent: true });
+    }
+  }, [status, predictions.refreshLeaderboard, predictions.refreshMyPredictions]);
+
   const previousRound = useRef(roundNumber);
   useEffect(() => {
     if (previousRound.current === roundNumber) return;
@@ -118,6 +163,23 @@ function MatchWorkspace() {
     predictions.refreshLeaderboard();
     ai.refreshSummary();
   }, [roundNumber, predictions.refreshMyPredictions, predictions.refreshLeaderboard, ai.refreshSummary]);
+
+  // Refresh completed innings summaries once, without polling or blocking play.
+  const summaryCompletionRef=useRef(new Set());
+  const presentation=getMatchPresentation(matchId,score,fixture);
+  const summaryInnings=ai.selectedInnings;
+  const completedSummary=Boolean(score?.innings?.[summaryInnings]?.total_deliveries&&(
+    presentation.complete || (summaryInnings===1&&(presentation.inningsBreak||score.innings?.[2]?.total_deliveries>0))
+  ));
+  useEffect(()=>{
+    if(status!=='connected'||!completedSummary||(!isDesktop&&activeTab!=='ai')) return;
+    const key=roundNumber+':'+summaryInnings;
+    if(summaryCompletionRef.current.has(key)) return;
+    summaryCompletionRef.current.add(key);
+    // Bound memory across the endlessly looping demo.
+    if(summaryCompletionRef.current.size>16) summaryCompletionRef.current.delete(summaryCompletionRef.current.values().next().value);
+    ai.refreshSummary();
+  },[status,completedSummary,isDesktop,activeTab,roundNumber,summaryInnings,ai.refreshSummary]);
 
   const banner = getConnectionBanner({
     status,
@@ -179,10 +241,10 @@ function MatchWorkspace() {
         };
 
   return (
-    <div className="flex min-h-dvh flex-col bg-slate-950 text-slate-100">
+    <div className="flex min-h-dvh flex-col bg-kb-page text-kb-ink">
       <a
         href="#main-content"
-        className="visually-hidden fixed left-3 top-3 z-50 rounded-lg border border-emerald-400 bg-slate-950 px-4 py-2 text-sm font-semibold text-emerald-300 shadow-lg"
+        className="visually-hidden fixed left-3 top-3 z-50 rounded-lg border border-emerald-400 bg-kb-soft px-4 py-2 text-sm font-semibold text-emerald-700 shadow-lg"
       >
         Skip to main content
       </a>
@@ -193,21 +255,27 @@ function MatchWorkspace() {
           isAuthenticated={isAuthenticated}
           onOpenAuth={() => openAuthModal('login')}
           onLogout={logout}
+          onOpenAccount={() => setAccountOpen(true)}
+          theme={theme}
+          onToggleTheme={() => setTheme(value => value === 'dark' ? 'light' : 'dark')}
         />
 
         <MobileTabs
           tabs={DEFAULT_TABS}
           activeTab={activeTab}
-          onChange={setActiveTab}
+          onChange={(tabId) => {
+            setActiveTab(tabId);
+            window.scrollTo({ top: 0, behavior: 'auto' });
+          }}
         />
       </div>
 
       <main
         id="main-content"
         tabIndex={-1}
-        className="mx-auto w-full max-w-7xl flex-1 scroll-mt-32 px-4 py-6 sm:px-6 lg:scroll-mt-20 lg:py-8"
+        className="mx-auto w-full max-w-6xl flex-1 scroll-mt-32 px-3 pt-3 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:px-5 lg:scroll-mt-20 lg:py-6"
       >
-        <div className="space-y-4">
+        <div className="space-y-3">
           {sessionNotice && (
             <StatusBanner
               variant="warning"
@@ -220,16 +288,20 @@ function MatchWorkspace() {
               }}
             />
           )}
-          <div className={activeTab === 'live' ? 'block' : 'hidden lg:block'}>
+          <div>
             <ScoreHero
               matchId={matchId}
-              score={score}
-              balls={balls}
+              score={displayScore}
+              fixture={displayFixture}
+              balls={displayBalls}
               status={status}
-              lastSeq={lastSeq}
-              roundNumber={roundNumber}
+              lastSeq={displaySeq}
+              roundNumber={displayRound}
               onNavigateSection={handleNavigateSection}
+              compact={!isDesktop && activeTab !== 'live'}
             />
+            {status!=='connected'&&displayScore&&cachedScore&&<p role="status" className="mt-2 rounded-md border border-kb-line bg-kb-soft px-3 py-2 text-sm text-slate-600">Last saved score · {new Date(cachedScore.savedAt).toLocaleString()} · not live</p>}
+            <PreviousResultCard result={showingSaved?cachedScore.latestResult:latestResult} roundNumber={displayRound} />
           </div>
           {banner && (
             <StatusBanner
@@ -242,23 +314,34 @@ function MatchWorkspace() {
         </div>
 
         {/* Responsive workspace: single active tab on mobile, 2-column broadcast grid on desktop */}
-        <div className="mt-6 grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
+        <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-12 lg:items-start">
           {/* Primary column: Live ball feed & over breakdown */}
-          <div
-            {...getPanelAriaProps('live')}
-            className={`${isVisibleOnMobile('live')} space-y-5 lg:col-span-7 lg:block`}
-          >
-            <BallFeed balls={balls} />
-            <OverBreakdown score={score} />
+          <div className={`${activeTab === 'live' || activeTab === 'overs' ? 'block' : 'hidden'} min-w-0 space-y-3 lg:col-span-7 lg:block`}>
+            <div
+              {...getPanelAriaProps('live')}
+              className={`${isVisibleOnMobile('live')} lg:block`}
+            >
+              <PlayerScorecard matchId={matchId} roundNumber={displayRound} status={status} enabled={isDesktop||activeTab==='live'} />
+              <div className="mt-3"><BallFeed matchId={matchId} fixture={displayFixture} key={displayRound} balls={displayBalls} /></div>
+            </div>
+            <div
+              {...getPanelAriaProps('overs')}
+              className={`${isVisibleOnMobile('overs')} lg:block`}
+            >
+              <OverBreakdown matchId={matchId} fixture={displayFixture} key={displayRound} score={displayScore} />
+            </div>
           </div>
 
           {/* Secondary column: Predictions, Leaderboard, Chat, and AI Assistant */}
-          <div className="space-y-5 lg:col-span-5">
+          <div className={`${activeTab === 'live' || activeTab === 'overs' ? 'hidden' : 'block'} min-w-0 space-y-3 lg:col-span-5 lg:block`}>
             <div
               {...getPanelAriaProps('predict')}
-              className={`${isVisibleOnMobile('predict')} space-y-5 lg:block`}
+              className={`${isVisibleOnMobile('predict')} space-y-3 lg:block`}
             >
               <PredictionPanel
+                key={`${matchId}:${user?.id ?? "guest"}`}
+                matchId={matchId}
+                fixture={fixture}
                 status={status}
                 score={score}
                 balls={balls}
@@ -266,6 +349,8 @@ function MatchWorkspace() {
                 isAuthenticated={isAuthenticated}
                 onOpenAuth={() => openAuthModal('login')}
                 myPredictions={predictions.myPredictions}
+                myEventPredictions={predictions.myEventPredictions}
+                historyReady={predictions.historyReady && predictions.historyRound === roundNumber}
                 predictionsLoading={predictions.predictionsLoading}
                 predictionsError={predictions.predictionsError}
                 isSubmitting={predictions.isSubmitting}
@@ -277,6 +362,7 @@ function MatchWorkspace() {
                 onClearSuccess={predictions.clearSubmitSuccess}
               />
               <LeaderboardCard
+                combined
                 leaderboard={predictions.leaderboard}
                 loading={predictions.leaderboardLoading}
                 error={predictions.leaderboardError}
@@ -313,6 +399,8 @@ function MatchWorkspace() {
               className={`${isVisibleOnMobile('ai')} lg:block`}
             >
               <AiAssistantPanel
+                matchId={matchId}
+                fixture={fixture}
                 question={ai.question}
                 onQuestionChange={ai.setQuestion}
                 qaHistory={ai.qaHistory}
@@ -334,10 +422,9 @@ function MatchWorkspace() {
         </div>
       </main>
 
-      <footer className="border-t border-slate-800/80 bg-slate-950/80">
-        <div className="mx-auto flex max-w-7xl flex-col gap-1 px-4 py-4 text-xs text-slate-400 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <span>Krikbuzz Live — Live Cricket, Predictions, Chat &amp; AI</span>
-          <span>Powered by real-time PostgreSQL &amp; WebSockets</span>
+      <footer className="hidden border-t border-kb-line bg-white lg:block">
+        <div className="mx-auto max-w-6xl px-5 py-4 text-xs text-slate-600">
+          Krikbuzz Live · Simulated cricket match
         </div>
       </footer>
 
@@ -346,6 +433,7 @@ function MatchWorkspace() {
         initialMode={authModal.mode}
         onClose={closeAuthModal}
       />
+      {isAuthenticated && <AccountModal key={user.id} isOpen={accountOpen} user={user} onClose={() => setAccountOpen(false)} />}
     </div>
   );
 }

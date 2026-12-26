@@ -1,4 +1,7 @@
+import { explicitPlayerIntent, playerLeaderAnswer } from '../domain/playerScorecard.js';
+import { toDisplayOverNumber } from './overPresentation.js';
 import { normalizeAnswerText } from './assistantPolicy.js';
+import { answerExplicitMetadataQuestion, answerMetadataIntent } from './matchMetadataAnswers.js';
 import { buildNotStartedSummary } from './inningsSummaryPolicy.js';
 
 const UNAVAILABLE_DETAIL_PATTERN =
@@ -11,6 +14,10 @@ const UNAVAILABLE_DETAIL_PATTERN =
  */
 export function createMockAssistantProvider() {
   async function answerQuestion({ context, question } = {}) {
+    const playerIntent = explicitPlayerIntent(question);
+    if (playerIntent) return playerLeaderAnswer(context, playerIntent);
+    const metadataAnswer = answerExplicitMetadataQuestion(context, question);
+    if (metadataAnswer !== null) return metadataAnswer;
     const q = String(question ?? '').trim().toLowerCase();
     const match = context?.match ?? { title: 'this match', status: 'unknown' };
     const score = context?.score ?? {
@@ -50,6 +57,8 @@ export function createMockAssistantProvider() {
     } else if (activeInnings === 2 && target !== null) {
       if (completionReason === 'target_reached') {
         chaseSuffix = ` Target ${target} reached — match completed.`;
+      } else if (completionReason === 'overs_exhausted') {
+        chaseSuffix = ` All 20 overs completed chasing target ${target} — match completed.`;
       } else if (completionReason === 'all_out') {
         chaseSuffix = ` All out chasing target ${target} — match completed.`;
       } else if (!isMatchComplete && runsNeeded !== null) {
@@ -61,7 +70,17 @@ export function createMockAssistantProvider() {
 
     let rawAnswer;
 
-    if (UNAVAILABLE_DETAIL_PATTERN.test(q)) {
+    if (/\b(format|type of match|t20|overs per (?:side|team|innings))\b/.test(q)) {
+      rawAnswer = answerMetadataIntent(context, 'FORMAT');
+    } else if (/\b(?:balls|overs) (?:are )?(?:left|remaining)\b/.test(q)) {
+      rawAnswer = matchState?.is_match_complete ? 'The match has ended.'
+        : Number.isInteger(matchState?.balls_remaining) ? `${matchState.balls_remaining} legal balls remain in innings ${matchState.active_innings}.`
+        : 'There is no recorded overs limit for this round.';
+    } else if (/\brequired (?:run[ -]?rate|rate)\b/.test(q)) {
+      rawAnswer = Number.isFinite(matchState?.required_run_rate)
+        ? `The required run rate is ${matchState.required_run_rate.toFixed(2)} runs per over.`
+        : 'A required run rate is not available for this match state.';
+    } else if (UNAVAILABLE_DETAIL_PATTERN.test(q)) {
       rawAnswer =
         'That information is not recorded in the available match data. Only match metadata, scores, overs, extras, wickets, and delivery events are tracked.';
     } else if (score.total_deliveries === 0) {
@@ -74,9 +93,9 @@ export function createMockAssistantProvider() {
         rawAnswer = `No wickets have fallen yet in innings ${activeInnings} of ${match.title} (${activeScore.total_runs}/${activeScore.wickets} in ${activeScore.overs} overs).${chaseSuffix}`;
       } else {
         const list = wicketOvers
-          .map((over) => `innings ${over.innings} over ${over.over_number} (${over.wickets})`)
+          .map((over) => `innings ${over.innings} over ${toDisplayOverNumber(over.over_number)} (${over.wickets})`)
           .join(', ');
-        rawAnswer = `${activeScore.wickets} wicket${activeScore.wickets === 1 ? '' : 's'} have fallen in innings ${activeInnings} of ${match.title}, in ${list}.${chaseSuffix}`;
+        rawAnswer = `${activeScore.wickets} wicket${activeScore.wickets === 1 ? ' has' : 's have'} fallen in innings ${activeInnings} of ${match.title}, in ${list}.${chaseSuffix}`;
       }
     } else if (/\b(four|fours|six|sixes|boundar(y|ies))\b/.test(q)) {
       const fours = counts.FOUR ?? 0;
@@ -86,13 +105,15 @@ export function createMockAssistantProvider() {
       rawAnswer = `In innings ${activeInnings}, there have been ${activeScore.extras} extra run${activeScore.extras === 1 ? '' : 's'} (match totals: ${counts.WIDE ?? 0} wide${(counts.WIDE ?? 0) === 1 ? '' : 's'}, ${counts.NO_BALL ?? 0} no-ball${(counts.NO_BALL ?? 0) === 1 ? '' : 's'}, ${counts.BYE ?? 0} bye${(counts.BYE ?? 0) === 1 ? '' : 's'}, ${counts.LEG_BYE ?? 0} leg-bye${(counts.LEG_BYE ?? 0) === 1 ? '' : 's'}).`;
     } else if (/\b(run[\s-]?rate|rr)\b/.test(q)) {
       rawAnswer = `The innings ${activeInnings} run rate in ${match.title} is ${activeScore.run_rate} runs per over (${activeScore.total_runs}/${activeScore.wickets} in ${activeScore.overs} overs).${chaseSuffix}`;
-    } else if (/\b(highest|best|most expensive)\b/.test(q) && notable.highest_scoring_over) {
+    } else if (/\b(highest|best|most expensive)\b/.test(q)) {
       const high = notable.highest_scoring_over;
-      rawAnswer = `The highest-scoring over is innings ${high.innings} over ${high.over_number} with ${high.total_runs} runs.`;
+      rawAnswer = high
+        ? `The highest-scoring over is innings ${high.innings} over ${toDisplayOverNumber(high.over_number)} with ${high.total_runs} runs.`
+        : 'No overs have started yet.';
     } else if (/\b(lowest|cheapest|tightest)\b/.test(q)) {
       const low = notable.lowest_scoring_completed_over;
       rawAnswer = low
-        ? `The lowest-scoring completed over is innings ${low.innings} over ${low.over_number} with ${low.total_runs} runs.`
+        ? `The lowest-scoring completed over is innings ${low.innings} over ${toDisplayOverNumber(low.over_number)} with ${low.total_runs} runs.`
         : 'No overs have been completed yet.';
     } else {
       const inningsLabel = isInningsBreak
@@ -148,23 +169,23 @@ export function createMockAssistantProvider() {
 
     if (notable.highest_scoring_over) {
       parts.push(
-        `The highest-scoring over is over ${notable.highest_scoring_over.over_number} (${notable.highest_scoring_over.total_runs} runs).`
+        `The highest-scoring over is over ${toDisplayOverNumber(notable.highest_scoring_over.over_number)} (${notable.highest_scoring_over.total_runs} runs).`
       );
     }
     if (notable.lowest_scoring_completed_over) {
       parts.push(
-        `The lowest-scoring completed over is over ${notable.lowest_scoring_completed_over.over_number} (${notable.lowest_scoring_completed_over.total_runs} runs).`
+        `The lowest-scoring completed over is over ${toDisplayOverNumber(notable.lowest_scoring_completed_over.over_number)} (${notable.lowest_scoring_completed_over.total_runs} runs).`
       );
     }
 
     const clusters = notable.wicket_clusters ?? [];
     if (clusters.length > 0) {
       const clusterDesc = clusters
-        .map((c) => `over ${c.over_number} (${c.wickets} wickets)`)
+        .map((c) => `over ${toDisplayOverNumber(c.over_number)} (${c.wickets} wickets)`)
         .join(', ');
       parts.push(`Notable wicket clusters occurred in ${clusterDesc}.`);
     } else if (innings.wickets > 0 && (notable.wicket_overs?.length ?? 0) > 0) {
-      const overs = notable.wicket_overs.map((o) => o.over_number).join(', ');
+      const overs = notable.wicket_overs.map((o) => toDisplayOverNumber(o.over_number)).join(', ');
       parts.push(`Wickets fell in over${notable.wicket_overs.length === 1 ? '' : 's'} ${overs}.`);
     }
 

@@ -1,6 +1,7 @@
 export const BALLS_PER_OVER = 6;
 export const DEFAULT_INNINGS = 1;
 export const MAX_WICKETS_PER_INNINGS = 10;
+export const T20_OVERS = 20;
 
 export const EVENT_TYPES = Object.freeze({
   DOT: 'DOT',
@@ -13,6 +14,10 @@ export const EVENT_TYPES = Object.freeze({
   BYE: 'BYE',
   LEG_BYE: 'LEG_BYE',
 });
+
+export const PREDICTABLE_EVENTS = Object.freeze([
+  EVENT_TYPES.WICKET, EVENT_TYPES.WIDE, EVENT_TYPES.NO_BALL, EVENT_TYPES.FOUR, EVENT_TYPES.SIX,
+]);
 
 export const ALL_EVENT_TYPES = Object.freeze(Object.values(EVENT_TYPES));
 const EVENT_TYPE_SET = new Set(ALL_EVENT_TYPES);
@@ -179,11 +184,11 @@ function getBallTotalRuns(ball) {
  * Keeps `ball_number` strictly 1-based by representing the pre-innings-2 break as
  * `isInningsBreak: true, activeInnings: 2, nextEligibleOver: 0` with zero fake rows.
  */
-export function deriveMatchInningsState(balls = []) {
+export function deriveMatchInningsState(balls = [], maxOvers = balls[0]?.max_overs ?? null) {
   const orderedBalls = sortBallsChronologically(balls);
 
-  const inn1 = { runs: 0, wickets: 0, deliveries: 0, maxOver: null };
-  const inn2 = { runs: 0, wickets: 0, deliveries: 0, maxOver: null };
+  const inn1 = { runs: 0, wickets: 0, deliveries: 0, legalBalls: 0, maxOver: null };
+  const inn2 = { runs: 0, wickets: 0, deliveries: 0, legalBalls: 0, maxOver: null };
   let lastBall = null;
 
   for (const ball of orderedBalls) {
@@ -198,6 +203,7 @@ export function deriveMatchInningsState(balls = []) {
 
     summary.runs += ballTotal;
     summary.deliveries += 1;
+    if (isLegalDelivery(ball.event_type)) summary.legalBalls += 1;
     if (wicket) summary.wickets += 1;
     if (summary.maxOver === null || ball.over_number > summary.maxOver) {
       summary.maxOver = ball.over_number;
@@ -221,11 +227,15 @@ export function deriveMatchInningsState(balls = []) {
     };
   }
 
-  if (inn2.deliveries === 0 && inn1.wickets < MAX_WICKETS_PER_INNINGS) {
+  const inningsLimit = maxOvers === T20_OVERS ? maxOvers * BALLS_PER_OVER : Infinity;
+  const nextEligibleOver = (summary) => summary.maxOver + 1 < inningsLimit / BALLS_PER_OVER
+    ? summary.maxOver + 1 : null;
+
+  if (inn2.deliveries === 0 && inn1.wickets < MAX_WICKETS_PER_INNINGS && inn1.legalBalls < inningsLimit) {
     return {
       phase: 'INNINGS_1',
       activeInnings: 1,
-      nextEligibleOver: inn1.maxOver + 1,
+      nextEligibleOver: nextEligibleOver(inn1),
       isInningsBreak: false,
       isMatchComplete: false,
       completionReason: null,
@@ -256,14 +266,16 @@ export function deriveMatchInningsState(balls = []) {
   const targetReached = inn2.runs >= target;
   const allOut = inn2.wickets >= MAX_WICKETS_PER_INNINGS;
 
-  if (targetReached || allOut) {
+  const oversExhausted = inn2.legalBalls >= inningsLimit;
+
+  if (targetReached || allOut || oversExhausted) {
     return {
       phase: 'COMPLETED',
       activeInnings: 2,
       nextEligibleOver: null,
       isInningsBreak: false,
       isMatchComplete: true,
-      completionReason: targetReached ? 'target_reached' : 'all_out',
+      completionReason: targetReached ? 'target_reached' : allOut ? 'all_out' : 'overs_exhausted',
       target,
       inn1,
       inn2,
@@ -274,7 +286,7 @@ export function deriveMatchInningsState(balls = []) {
   return {
     phase: 'INNINGS_2',
     activeInnings: 2,
-    nextEligibleOver: inn2.maxOver + 1,
+    nextEligibleOver: nextEligibleOver(inn2),
     isInningsBreak: false,
     isMatchComplete: false,
     completionReason: null,
@@ -290,8 +302,8 @@ export function deriveMatchInningsState(balls = []) {
  * `getNextPosition()` strictly intact and `ball_number` 1-based.
  * Returns `null` when the match is already completed (all out or target reached).
  */
-export function getNextDeliveryPosition(balls = []) {
-  const state = deriveMatchInningsState(balls);
+export function getNextDeliveryPosition(balls = [], maxOvers = balls[0]?.max_overs ?? null) {
+  const state = deriveMatchInningsState(balls, maxOvers);
 
   if (state.isMatchComplete) {
     return null;
@@ -347,7 +359,7 @@ function createEmptyInningsSummary(inningsNumber) {
   };
 }
 
-function createScoreAccumulator() {
+function createScoreAccumulator(maxOvers = null) {
   const seenSeq = new Set();
   const inningsTotals = {
     1: createEmptyInningsSummary(1),
@@ -458,6 +470,7 @@ function createScoreAccumulator() {
       current_ball: nextPosition.ball_number,
       innings: inningsSnapshot,
       over_totals: overTotals,
+      ...(maxOvers === T20_OVERS ? { max_overs: T20_OVERS } : {}),
     };
 
     if (orderedBalls !== null) {
@@ -485,9 +498,9 @@ function sortBallsChronologically(balls) {
  * prediction buckets, and next delivery coordinates from persisted ball records.
  * Sorts a shallow copy chronologically by `seq` without mutating the input array.
  */
-export function computeScore(balls = []) {
+export function computeScore(balls = [], maxOvers = balls[0]?.max_overs ?? null) {
   const orderedBalls = sortBallsChronologically(balls);
-  const accumulator = createScoreAccumulator();
+  const accumulator = createScoreAccumulator(maxOvers);
 
   for (const ball of orderedBalls) {
     accumulator.addBall(ball);
@@ -507,7 +520,7 @@ export function computeScoreSnapshots(balls = [], sinceSeq = 0) {
   }
 
   const orderedBalls = sortBallsChronologically(balls);
-  const accumulator = createScoreAccumulator();
+  const accumulator = createScoreAccumulator(orderedBalls[0]?.max_overs);
   const snapshots = [];
 
   for (const ball of orderedBalls) {

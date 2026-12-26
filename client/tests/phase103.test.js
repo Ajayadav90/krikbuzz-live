@@ -92,7 +92,8 @@ describe('Phase 10.3 scoreboard & status banner polish', () => {
     );
 
     // 1st innings summary + existing target and runs needed
-    assert.match(html, /1st Innings:/);
+    assert.match(html, /Hyderabad Hawks/);
+    assert.match(html, /Innings complete/);
     assert.match(html, /120\/8/);
     assert.match(html, /\(14\.2 ov\)/);
     assert.match(html, /Target:/);
@@ -137,7 +138,8 @@ describe('Phase 10.3 scoreboard & status banner polish', () => {
         lastSeq: 5,
       })
     );
-    assert.doesNotMatch(missingInn1Html, /1st Innings:/);
+    assert.match(missingInn1Html, /Score unavailable/);
+    assert.doesNotMatch(missingInn1Html, /0\/0/);
 
     const inn1ActiveHtml = renderToStaticMarkup(
       React.createElement(ScoreHero, {
@@ -152,7 +154,8 @@ describe('Phase 10.3 scoreboard & status banner polish', () => {
         lastSeq: 36,
       })
     );
-    assert.doesNotMatch(inn1ActiveHtml, /1st Innings:/);
+    assert.match(inn1ActiveHtml, /Batting/);
+    assert.doesNotMatch(inn1ActiveHtml, /Innings complete/);
   });
 
   it('removes redundant matchId from AppHeader while keeping brand identity', async () => {

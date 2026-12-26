@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   getLeaderboardRequest,
+  getCombinedLeaderboardRequest,
+  getMyCombinedPredictionsRequest,
+  submitCombinedPredictionRequest,
   getMyPredictionsRequest,
   submitPredictionRequest,
 } from '../services/predictionApi.js';
@@ -19,7 +22,14 @@ export const PREDICTION_BUCKETS = Object.freeze([
  * history, and prediction submission for a single match.
  * Never calculates points or modifies leaderboard rankings client-side.
  */
-export function usePredictions({ matchId, isAuthenticated }) {
+export function usePredictions({ matchId, isAuthenticated, userId, combined = false }) {
+  const accountKey = isAuthenticated ? `${matchId}:${userId ?? 'signed-in'}` : null;
+  const accountKeyRef = useRef(accountKey);
+  accountKeyRef.current = accountKey;
+  const [historyOwner, setHistoryOwner] = useState(null);
+  const [historyRound, setHistoryRound] = useState(null);
+  const [myEventPredictions, setMyEventPredictions] = useState([]);
+  const submitRef = useRef(null);
   const [leaderboard, setLeaderboard] = useState([]);
   const [leaderboardLoading, setLeaderboardLoading] = useState(true);
   const [leaderboardError, setLeaderboardError] = useState('');
@@ -43,7 +53,7 @@ export function usePredictions({ matchId, isAuthenticated }) {
       setLeaderboardLoading(true);
       setLeaderboardError('');
       try {
-        const data = await getLeaderboardRequest(matchId, { signal });
+        const data = await (combined ? getCombinedLeaderboardRequest : getLeaderboardRequest)(matchId, { signal });
         if (requestId !== leaderboardRequestRef.current) {
           return;
         }
@@ -59,7 +69,7 @@ export function usePredictions({ matchId, isAuthenticated }) {
         }
       }
     },
-    [matchId]
+    [matchId, combined]
   );
 
   const refreshMyPredictions = useCallback(
@@ -67,6 +77,9 @@ export function usePredictions({ matchId, isAuthenticated }) {
       if (!isAuthenticated) {
         myPredictionsRequestRef.current += 1;
         setMyPredictions([]);
+        setMyEventPredictions([]);
+        setHistoryOwner(null);
+        setHistoryRound(null);
         setPredictionsError('');
         setPredictionsLoading(false);
         return;
@@ -77,23 +90,26 @@ export function usePredictions({ matchId, isAuthenticated }) {
       }
       setPredictionsError('');
       try {
-        const data = await getMyPredictionsRequest(matchId, { signal });
-        if (requestId !== myPredictionsRequestRef.current) {
+        const data = await (combined ? getMyCombinedPredictionsRequest : getMyPredictionsRequest)(matchId, { signal });
+        if (requestId !== myPredictionsRequestRef.current || accountKeyRef.current !== accountKey) {
           return;
         }
         setMyPredictions(Array.isArray(data?.predictions) ? data.predictions : []);
+        setMyEventPredictions(Array.isArray(data?.eventPredictions) ? data.eventPredictions : []);
+        setHistoryRound(data?.roundNumber ?? null);
+        setHistoryOwner(accountKey);
       } catch (err) {
-        if (err?.name === 'AbortError' || requestId !== myPredictionsRequestRef.current) {
+        if (err?.name === 'AbortError' || requestId !== myPredictionsRequestRef.current || accountKeyRef.current !== accountKey) {
           return;
         }
         setPredictionsError(err?.message || 'Unable to load your predictions.');
       } finally {
-        if (!silent && requestId === myPredictionsRequestRef.current) {
+        if (requestId === myPredictionsRequestRef.current && accountKeyRef.current === accountKey) {
           setPredictionsLoading(false);
         }
       }
     },
-    [matchId, isAuthenticated]
+    [matchId, isAuthenticated, accountKey, combined]
   );
 
   // Load public leaderboard immediately on mount / matchId change (no auth required).
@@ -106,6 +122,16 @@ export function usePredictions({ matchId, isAuthenticated }) {
 
   // Load personal prediction history when authenticated; clear immediately on sign-out.
   useEffect(() => {
+    // User changes invalidate the previous user's history and submit feedback.
+    myPredictionsRequestRef.current += 1;
+    submitRef.current = null;
+    setIsSubmitting(false);
+    setSubmitError('');
+    setSubmitSuccess('');
+    setHistoryOwner(null);
+    setHistoryRound(null);
+    setMyPredictions([]);
+    setMyEventPredictions([]);
     if (!isAuthenticated) {
       setMyPredictions([]);
       setPredictionsError('');
@@ -117,18 +143,23 @@ export function usePredictions({ matchId, isAuthenticated }) {
     const controller = new AbortController();
     refreshMyPredictions({ signal: controller.signal });
     return () => controller.abort();
-  }, [isAuthenticated, refreshMyPredictions]);
+  }, [isAuthenticated, accountKey, refreshMyPredictions]);
 
   const applyLeaderboardEvent = useCallback(
     (event) => {
       if (!event || !Array.isArray(event.leaderboard)) {
         return;
       }
-      // Invalidate any older in-flight HTTP leaderboard fetch so it cannot overwrite the WS snapshot.
-      leaderboardRequestRef.current += 1;
-      setLeaderboard(event.leaderboard);
-      setLeaderboardError('');
-      setLeaderboardLoading(false);
+      // The existing wire leaderboard is runs-only. In combined mode, fetch
+      // authoritative combined totals rather than replacing them with runs-only data.
+      if (combined) {
+        refreshLeaderboard();
+      } else {
+        leaderboardRequestRef.current += 1;
+        setLeaderboard(event.leaderboard);
+        setLeaderboardError('');
+        setLeaderboardLoading(false);
+      }
       if (
         Number.isInteger(event.innings) &&
         Number.isInteger(event.over) &&
@@ -148,31 +179,40 @@ export function usePredictions({ matchId, isAuthenticated }) {
         refreshMyPredictions({ silent: true });
       }
     },
-    [isAuthenticated, refreshMyPredictions]
+    [isAuthenticated, refreshMyPredictions, combined, refreshLeaderboard]
   );
 
   const submitPrediction = useCallback(
-    async ({ innings, over, bucket }) => {
+    async ({ innings, over, bucket, roundNumber, event }) => {
+      if (submitRef.current || !isAuthenticated) return { ok: false };
+      const request = {};
+      submitRef.current = request;
       setSubmitError('');
       setSubmitSuccess('');
       setIsSubmitting(true);
       try {
-        const data = await submitPredictionRequest(matchId, {
-          innings,
-          over,
-          bucket,
+        const data = await (combined ? submitCombinedPredictionRequest : submitPredictionRequest)(matchId, {
+          innings, over, bucket, roundNumber, event,
         });
+        if (submitRef.current !== request || accountKeyRef.current !== accountKey) return { ok: false };
         setSubmitSuccess('Prediction submitted!');
-        await refreshMyPredictions({ silent: true });
+        await Promise.all([refreshMyPredictions({ silent: true }), refreshLeaderboard()]);
         return { ok: true, prediction: data?.prediction ?? null };
       } catch (err) {
-        setSubmitError(err?.message || 'Unable to submit prediction.');
+        if (submitRef.current === request && accountKeyRef.current === accountKey) {
+          setSubmitError(err?.message || 'Unable to submit prediction.');
+          // A lost response or duplicate from another tab may already be stored.
+          await refreshMyPredictions({ silent: true });
+        }
         return { ok: false, error: err };
       } finally {
-        setIsSubmitting(false);
+        if (submitRef.current === request && accountKeyRef.current === accountKey) {
+          submitRef.current = null;
+          setIsSubmitting(false);
+        }
       }
     },
-    [matchId, refreshMyPredictions]
+    [matchId, refreshMyPredictions, refreshLeaderboard, isAuthenticated, accountKey, combined]
   );
 
   const clearFeedback = useCallback(() => {
@@ -189,7 +229,10 @@ export function usePredictions({ matchId, isAuthenticated }) {
     leaderboardLoading,
     leaderboardError,
     lastSettlement,
-    myPredictions,
+    myPredictions: historyOwner === accountKey ? myPredictions : [],
+    myEventPredictions: historyOwner === accountKey ? myEventPredictions : [],
+    historyReady: Boolean(accountKey && historyOwner === accountKey),
+    historyRound,
     predictionsLoading,
     predictionsError,
     isSubmitting,

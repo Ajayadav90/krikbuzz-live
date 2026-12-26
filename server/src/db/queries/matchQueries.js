@@ -1,8 +1,10 @@
 import { AppError } from '../../utils/errors.js';
+import { DEMO_FIXTURE_COUNT } from '../../domain/demoLeague.js';
 import {
   assertValidEventType,
   deriveMatchInningsState,
   getNextDeliveryPosition,
+  T20_OVERS,
 } from '../../domain/cricketRules.js';
 
 export const ALLOWED_MATCH_STATUSES = Object.freeze([
@@ -17,9 +19,9 @@ const TERMINAL_MATCH_STATUS_SET = new Set(['completed', 'abandoned']);
 const MAX_SMALLINT = 32767;
 const MAX_COMMENTARY_LENGTH = 500;
 
-const MATCH_COLUMNS = 'id, title, status, created_at, round_number';
+const MATCH_COLUMNS = 'id, title, status, created_at, round_number, max_overs, fixture_index';
 const BALL_COLUMNS =
-  'id, match_id, seq, innings, over_number, ball_number, runs, extras, total_runs, event_type, commentary, created_at, round_number, commentary_source';
+  'id, match_id, seq, innings, over_number, ball_number, runs, extras, total_runs, event_type, commentary, created_at, round_number, commentary_source, max_overs, fixture_index';
 
 const FIND_MATCH_BY_ID_SQL = `
   SELECT ${MATCH_COLUMNS}
@@ -42,7 +44,7 @@ const UPDATE_MATCH_STATUS_SQL = `
 `;
 
 const LOCK_MATCH_FOR_UPDATE_SQL = `
-  SELECT id, status, round_number
+  SELECT id, status, round_number, max_overs, fixture_index
   FROM matches
   WHERE id = $1
   FOR UPDATE
@@ -103,9 +105,9 @@ const INSERT_BALL_SQL = `
     extras,
     total_runs,
     event_type,
-    commentary, round_number
+    commentary, round_number, max_overs, fixture_index
   )
-  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
   RETURNING ${BALL_COLUMNS}
 `;
 
@@ -255,7 +257,8 @@ export function createMatchQueries({ db } = {}) {
   // Parent-row UPDATE serializes against ball insertion and prediction submission.
   async function restartDemoRound() {
     const result = await db.query(`
-      UPDATE matches SET status = 'live', round_number = round_number + 1
+      UPDATE matches SET status = 'live', round_number = round_number + 1, max_overs = ${T20_OVERS},
+        fixture_index = (fixture_index + 1) % ${DEMO_FIXTURE_COUNT}
       WHERE id = 'demo' AND status = 'completed' RETURNING ${MATCH_COLUMNS}
     `);
     return result?.rows?.[0] || null;
@@ -301,7 +304,7 @@ export function createMatchQueries({ db } = {}) {
         ? await client.query(GET_BALL_STATE_ROWS_SQL, [id])
         : await client.query(GET_ROUND_STATE_SQL, [id, round]);
       const existingBalls = ballsResult?.rows || [];
-      const nextPosition = getNextDeliveryPosition(existingBalls);
+      const nextPosition = getNextDeliveryPosition(existingBalls, match.max_overs ?? null);
 
       if (!nextPosition) {
         throw AppError.conflict('Cannot record ball because match is already completed');
@@ -325,6 +328,8 @@ export function createMatchQueries({ db } = {}) {
         validated.event_type,
         validated.commentary,
         round,
+        match.max_overs ?? null,
+        match.fixture_index ?? 0,
       ]);
 
       const insertedBall = insertResult?.rows?.[0];
@@ -332,7 +337,7 @@ export function createMatchQueries({ db } = {}) {
         throw new AppError(500, 'INTERNAL_ERROR', 'Unable to persist ball');
       }
 
-      const postInsertState = deriveMatchInningsState([...existingBalls, insertedBall]);
+      const postInsertState = deriveMatchInningsState([...existingBalls, insertedBall], match.max_overs ?? null);
       if (postInsertState.isMatchComplete && match.status !== 'completed') {
         await client.query(UPDATE_MATCH_STATUS_SQL, [id, 'completed']);
       }

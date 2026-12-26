@@ -2,6 +2,7 @@ import { AppError } from '../../utils/errors.js';
 import {
   MAX_WICKETS_PER_INNINGS,
   PREDICTION_BUCKETS,
+  PREDICTABLE_EVENTS,
   deriveMatchInningsState,
 } from '../../domain/cricketRules.js';
 
@@ -14,7 +15,7 @@ const PREDICTION_COLUMNS =
   'id, match_id, user_id, innings, over_number, bucket, points, scored_at, actual_runs, actual_bucket, created_at, round_number';
 
 const LOCK_MATCH_FOR_UPDATE_SQL = `
-  SELECT id, status, round_number
+  SELECT id, status, round_number, max_overs
   FROM matches
   WHERE id = $1
   FOR UPDATE
@@ -33,11 +34,68 @@ const INSERT_PREDICTION_SQL = `
   RETURNING ${PREDICTION_COLUMNS}
 `;
 
+const INSERT_EVENT_PREDICTION_SQL = `
+  INSERT INTO event_predictions (user_id, match_id, innings, over_number, event_type, round_number)
+  VALUES ($1, $2, $3, $4, $5, (SELECT round_number FROM matches WHERE id = $2))
+  RETURNING *
+`;
+
+const GET_USER_EVENT_PREDICTIONS_SQL = `
+  SELECT * FROM event_predictions
+  WHERE match_id = $1 AND user_id = $2 AND round_number = (SELECT round_number FROM matches WHERE id = $1)
+  ORDER BY innings ASC, over_number ASC
+`;
+
+const SETTLE_EVENT_PREDICTIONS_SQL = `
+  UPDATE event_predictions ep
+  SET points = CASE WHEN EXISTS (
+    SELECT 1 FROM balls b
+    WHERE b.match_id = ep.match_id AND b.round_number = ep.round_number
+      AND b.innings = ep.innings AND b.over_number = ep.over_number
+      AND b.event_type = ep.event_type
+  ) THEN 5 ELSE 0 END, scored_at = NOW()
+  WHERE ep.match_id = $1 AND ep.innings = $2 AND ep.over_number = $3
+    AND ep.round_number = $4 AND ep.scored_at IS NULL
+  RETURNING ep.id
+`;
+
 const GET_USER_PREDICTIONS_SQL = `
   SELECT ${PREDICTION_COLUMNS}
   FROM predictions
   WHERE match_id = $1 AND user_id = $2 AND round_number = (SELECT round_number FROM matches WHERE id = $1)
   ORDER BY innings ASC, over_number ASC, created_at ASC
+`;
+
+// One statement reads both personal histories from the same current-round snapshot.
+const GET_COMBINED_HISTORY_SQL = `
+  SELECT m.round_number,
+    COALESCE((SELECT jsonb_agg(to_jsonb(p) ORDER BY p.innings, p.over_number)
+      FROM predictions p WHERE p.match_id = m.id AND p.round_number = m.round_number AND p.user_id = $2), '[]'::jsonb) AS predictions,
+    COALESCE((SELECT jsonb_agg(to_jsonb(ep) ORDER BY ep.innings, ep.over_number)
+      FROM event_predictions ep WHERE ep.match_id = m.id AND ep.round_number = m.round_number AND ep.user_id = $2), '[]'::jsonb) AS event_predictions
+  FROM matches m WHERE m.id = $1
+`;
+
+// Aggregate both sources independently before joining users; never multiply points
+// by joining multiple prediction rows directly. Like the official board, all demo
+// rounds contribute. Users with older event-only picks are also included.
+const GET_COMBINED_LEADERBOARD_SQL = `
+  WITH totals AS (
+    SELECT user_id, SUM(run_points)::int AS run_points,
+      SUM(event_points)::int AS event_points
+    FROM (
+      SELECT user_id, points AS run_points, 0 AS event_points
+      FROM predictions WHERE match_id = $1
+      UNION ALL
+      SELECT user_id, 0 AS run_points, points AS event_points
+      FROM event_predictions WHERE match_id = $1
+    ) entries GROUP BY user_id
+  )
+  SELECT u.id AS user_id, u.name, t.run_points, t.event_points,
+    t.run_points + t.event_points AS total_points,
+    DENSE_RANK() OVER (ORDER BY t.run_points + t.event_points DESC)::int AS rank
+  FROM totals t JOIN users u ON u.id = t.user_id
+  ORDER BY total_points DESC, u.name ASC, u.id ASC
 `;
 
 const GET_LEADERBOARD_SQL = `
@@ -116,12 +174,30 @@ export function createPredictionQueries({ db } = {}) {
     throw new TypeError('Database pool with query and connect methods is required');
   }
 
-  async function createPredictionTx({ matchId, userId, innings, over, bucket }) {
+  async function createPredictionTx(input) {
+    return createOverPredictionTx(input, 'runs');
+  }
+
+  async function createEventPredictionTx(input) {
+    return createOverPredictionTx(input, 'event');
+  }
+
+  async function createCombinedPredictionTx(input) {
+    return createOverPredictionTx(input, 'combined');
+  }
+
+  async function createOverPredictionTx({ matchId, userId, innings, over, bucket, event, roundNumber }, mode) {
+    const isEvent = mode === 'event';
+    const isCombined = mode === 'combined';
     const validMatchId = validateNonEmptyString(matchId, 'matchId');
     const validUserId = validateNonEmptyString(userId, 'userId');
     const validInnings = validateInnings(innings);
     const validOver = validateOverNumber(over);
-    const validBucket = validateBucket(bucket);
+    if ((isEvent || isCombined) && (!Number.isSafeInteger(roundNumber) || roundNumber < 1 ||
+        ((isEvent || event != null) && !PREDICTABLE_EVENTS.includes(event)))) {
+      throw AppError.badRequest('Invalid event or round number');
+    }
+    const validChoice = isEvent ? event : validateBucket(bucket);
 
     const client = await db.connect();
     let inTransaction = false;
@@ -137,13 +213,17 @@ export function createPredictionQueries({ db } = {}) {
         throw AppError.notFound(`Match not found: ${validMatchId}`);
       }
 
+      if ((isEvent || isCombined) && match.round_number !== roundNumber) {
+        throw AppError.conflict('This fixture has ended. Choose a prediction for the current match.');
+      }
+
       if (TERMINAL_MATCH_STATUS_SET.has(match.status)) {
         throw AppError.conflict(`Predictions are closed for ${match.status} match`);
       }
 
       const ballsResult = await client.query(GET_BALL_STATE_ROWS_SQL, [validMatchId]);
       const matchBalls = ballsResult?.rows || [];
-      const inningsState = deriveMatchInningsState(matchBalls);
+      const inningsState = deriveMatchInningsState(matchBalls, match.max_overs ?? null);
 
       if (inningsState.isMatchComplete) {
         throw AppError.conflict('Predictions are closed because this match is completed');
@@ -165,6 +245,10 @@ export function createPredictionQueries({ db } = {}) {
         throw AppError.conflict('Predictions are closed because this innings is all out');
       }
 
+      if (inningsState.nextEligibleOver === null) {
+        throw AppError.conflict('No further overs are available in this innings');
+      }
+
       const overAlreadyStarted = matchBalls.some(
         (b) => b.innings === validInnings && b.over_number === validOver
       );
@@ -180,12 +264,12 @@ export function createPredictionQueries({ db } = {}) {
         );
       }
 
-      const insertResult = await client.query(INSERT_PREDICTION_SQL, [
+      const insertResult = await client.query(isEvent ? INSERT_EVENT_PREDICTION_SQL : INSERT_PREDICTION_SQL, [
         validUserId,
         validMatchId,
         validInnings,
         validOver,
-        validBucket,
+        validChoice,
       ]);
 
       const prediction = insertResult?.rows?.[0];
@@ -193,9 +277,21 @@ export function createPredictionQueries({ db } = {}) {
         throw new AppError(500, 'INTERNAL_ERROR', 'Unable to save prediction');
       }
 
+      // Both picks commit or roll back together under the same match lock.
+      let eventPrediction = null;
+      if (isCombined && event != null) {
+        const eventResult = await client.query(INSERT_EVENT_PREDICTION_SQL, [
+          validUserId, validMatchId, validInnings, validOver, event,
+        ]);
+        eventPrediction = eventResult?.rows?.[0];
+        if (!eventPrediction) {
+          throw new AppError(500, 'INTERNAL_ERROR', 'Unable to save event prediction');
+        }
+      }
+
       await client.query('COMMIT');
       inTransaction = false;
-      return prediction;
+      return isCombined ? { prediction, eventPrediction } : prediction;
     } catch (err) {
       if (inTransaction) {
         try {
@@ -230,6 +326,36 @@ export function createPredictionQueries({ db } = {}) {
     return result?.rows || [];
   }
 
+  async function getUserEventPredictionsForMatch(matchId, userId) {
+    const result = await db.query(GET_USER_EVENT_PREDICTIONS_SQL, [
+      validateNonEmptyString(matchId, 'matchId'), validateNonEmptyString(userId, 'userId'),
+    ]);
+    return result?.rows || [];
+  }
+
+  async function settleEventPredictions({ matchId, innings, overNumber, roundNumber }) {
+    if (!Number.isSafeInteger(roundNumber) || roundNumber < 1) {
+      throw AppError.badRequest('Invalid round number');
+    }
+    const result = await db.query(SETTLE_EVENT_PREDICTIONS_SQL, [
+      validateNonEmptyString(matchId, 'matchId'), validateInnings(innings),
+      validateOverNumber(overNumber), roundNumber,
+    ]);
+    return result?.rows || [];
+  }
+
+  async function getUserCombinedPredictionsForMatch(matchId, userId) {
+    const result = await db.query(GET_COMBINED_HISTORY_SQL, [
+      validateNonEmptyString(matchId, 'matchId'), validateNonEmptyString(userId, 'userId'),
+    ]);
+    return result?.rows?.[0] ?? { predictions: [], event_predictions: [] };
+  }
+
+  async function getCombinedLeaderboardForMatch(matchId) {
+    const result = await db.query(GET_COMBINED_LEADERBOARD_SQL, [validateNonEmptyString(matchId, 'matchId')]);
+    return result?.rows || [];
+  }
+
   async function getLeaderboardForMatch(matchId) {
     const validMatchId = validateNonEmptyString(matchId, 'matchId');
     const result = await db.query(GET_LEADERBOARD_SQL, [validMatchId]);
@@ -257,6 +383,12 @@ export function createPredictionQueries({ db } = {}) {
 
   return {
     createPredictionTx,
+    createEventPredictionTx,
+    createCombinedPredictionTx,
+    getUserCombinedPredictionsForMatch,
+    getCombinedLeaderboardForMatch,
+    getUserEventPredictionsForMatch,
+    settleEventPredictions,
     getUserPredictionsForMatch,
     getLeaderboardForMatch,
     settleOverPredictions,

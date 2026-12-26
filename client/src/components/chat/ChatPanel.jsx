@@ -5,12 +5,12 @@ import StatusBanner from '../ui/StatusBanner.jsx';
 
 function getLiveStatusLabel(wsStatus) {
   if (wsStatus === 'connected') {
-    return { label: 'Live', className: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300', dot: 'bg-emerald-400' };
+    return { label: 'Live', className: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700', dot: 'bg-emerald-400' };
   }
   if (wsStatus === 'reconnecting' || wsStatus === 'connecting') {
-    return { label: 'Syncing', className: 'border-amber-500/40 bg-amber-500/10 text-amber-300', dot: 'bg-amber-400' };
+    return { label: 'Syncing', className: 'border-amber-500/40 bg-amber-500/10 text-amber-800', dot: 'bg-amber-400' };
   }
-  return { label: 'Live paused', className: 'border-slate-700 bg-slate-900 text-slate-300', dot: 'bg-slate-400' };
+  return { label: 'Live paused', className: 'border-kb-line bg-white text-slate-700', dot: 'bg-slate-400' };
 }
 
 function getSendBannerVariant(sendErrorKind) {
@@ -118,15 +118,12 @@ export default function ChatPanel({
     <section
       id="section-chat"
       aria-labelledby={headingId}
-      className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5 shadow-lg shadow-black/20"
+      className="rounded-lg border border-kb-line bg-white p-4 sm:p-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-            Community
-          </p>
-          <h2 id={headingId} className="mt-1 text-lg font-semibold text-white">
-            Live Match Chat
+          <h2 id={headingId} className="mt-1 text-lg font-semibold text-slate-900">
+            Fan chat
           </h2>
         </div>
 
@@ -141,7 +138,7 @@ export default function ChatPanel({
             type="button"
             onClick={() => onRefreshHistory?.()}
             disabled={historyLoading}
-            className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+            className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-kb-line bg-kb-soft px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-kb-soft disabled:opacity-50"
           >
             Refresh
           </button>
@@ -158,9 +155,9 @@ export default function ChatPanel({
           className="mt-4"
         />
       ) : historyLoading && messages.length === 0 ? (
-        <p className="mt-4 text-sm text-slate-400">Loading chat messages...</p>
+        <p className="mt-4 text-sm text-slate-600">Loading chat messages...</p>
       ) : messages.length === 0 ? (
-        <div className="mt-4 rounded-xl border border-dashed border-slate-700/80 bg-slate-950/40 p-5 text-center text-sm text-slate-400">
+        <div className="mt-4 rounded-lg border border-dashed border-kb-line bg-kb-soft p-5 text-center text-sm text-slate-600">
           No messages yet. Join the match conversation once signed in.
         </div>
       ) : (
@@ -168,7 +165,7 @@ export default function ChatPanel({
           ref={listRef}
           onScroll={handleListScroll}
           aria-label="Match chat messages"
-          className="mt-4 max-h-72 space-y-2.5 overflow-y-auto rounded-xl border border-slate-800/80 bg-slate-950/50 p-3"
+          className="mt-4 max-h-72 space-y-2.5 overflow-y-auto rounded-lg border border-kb-line bg-kb-soft p-3"
         >
           {messages.map((msg) => {
             const isOwn = Boolean(currentUserId && msg.user_id === currentUserId);
@@ -176,28 +173,28 @@ export default function ChatPanel({
             return (
               <li
                 key={msg.id}
-                className={`rounded-xl border px-3 py-2 text-sm ${
+                className={`rounded-lg border px-3 py-2 text-sm ${
                   isOwn
-                    ? 'border-emerald-500/30 bg-emerald-950/30'
-                    : 'border-slate-800/80 bg-slate-900/75'
+                    ? 'border-emerald-500/30 bg-emerald-50'
+                    : 'border-kb-line bg-white'
                 }`}
               >
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <span className="text-xs font-semibold text-emerald-300">
+                  <span className="text-xs font-semibold text-emerald-700">
                     {msg.author_name || 'Fan'}
                     {isOwn && (
-                      <span className="ml-1.5 text-[10px] font-medium uppercase text-slate-400">
+                      <span className="ml-1.5 text-[10px] font-medium uppercase text-slate-600">
                         You
                       </span>
                     )}
                   </span>
                   {timeLabel !== '—' && (
-                    <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+                    <span className="font-mono text-[10px] text-slate-600 tabular-nums">
                       {timeLabel}
                     </span>
                   )}
                 </div>
-                <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-5 text-slate-100">
+                <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-5 text-slate-900">
                   {msg.text}
                 </p>
               </li>
@@ -208,14 +205,14 @@ export default function ChatPanel({
 
       {/* Composer or Sign-in CTA */}
       {!isAuthenticated ? (
-        <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/55 p-3.5">
-          <p className="text-xs text-slate-300">
-            Sign in to send AI-moderated messages to this match room.
+        <div className="mt-4 rounded-lg border border-kb-line bg-kb-soft p-3.5">
+          <p className="text-xs text-slate-700">
+            Sign in to join the conversation.
           </p>
           <button
             type="button"
             onClick={onOpenAuth}
-            className="mt-2.5 inline-flex min-h-[40px] items-center justify-center rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 transition-colors hover:bg-emerald-400"
+            className="mt-2.5 inline-flex min-h-[40px] items-center justify-center rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-emerald-800"
           >
             Sign in to send messages
           </button>
@@ -240,11 +237,11 @@ export default function ChatPanel({
             <div className="flex items-center justify-between gap-2">
               <label
                 htmlFor={inputId}
-                className="text-xs font-semibold uppercase tracking-wide text-slate-400"
+                className="text-xs font-semibold uppercase tracking-wide text-slate-600"
               >
                 Message
               </label>
-              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+              <span className="font-mono text-[11px] text-slate-600 tabular-nums">
                 {draft.length}/{MAX_CHAT_MESSAGE_LENGTH}
               </span>
             </div>
@@ -262,18 +259,18 @@ export default function ChatPanel({
               }}
               onKeyDown={handleKeyDown}
               placeholder="Share your reaction to the match..."
-              className="mt-1.5 block w-full resize-none rounded-xl border border-slate-700 bg-slate-950/80 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 disabled:opacity-60"
+              className="mt-1.5 block w-full resize-none rounded-lg border border-kb-control bg-kb-soft px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-500 disabled:opacity-60"
             />
           </div>
 
           <div className="flex items-center justify-between gap-3">
-            <span className="text-[11px] text-slate-400">
+            <span className="text-[11px] text-slate-600">
               AI moderated · 5 msgs / 10s
             </span>
             <button
               type="submit"
               disabled={!canSend}
-              className="inline-flex min-h-[40px] shrink-0 items-center justify-center rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 transition-colors hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex min-h-[40px] shrink-0 items-center justify-center rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isSending
                 ? 'Sending...'

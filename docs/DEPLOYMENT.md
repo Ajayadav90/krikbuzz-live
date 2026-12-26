@@ -59,8 +59,12 @@ Vite reads `VITE_*` variables at **build time** (never put server secrets in `VI
    - `002_seed_demo_match.sql` — seeds the `demo` match idempotently.
    - `003_prediction_scoring.sql` — adds prediction scoring metadata columns and consistency constraints.
    - `004_demo_rounds_and_fan_role.sql` — adds round-aware predictions/balls, commentary source and fan role; retains existing history.
+   - `005_demo_t20_format.sql` — adds T20 over limits.
+   - `006_demo_league_fixtures.sql` — adds simulated league fixtures and results.
+   - `007_event_predictions.sql` — adds optional event predictions.
+   - `008_email_verification.sql` — historical migration; unused verification columns/table retained to preserve migration history.
 
-4. Use a separate `TEST_DATABASE_URL` for database-backed tests; never run tests against production data.
+4. Use a local dedicated `krikbuzz_test` database via `TEST_DATABASE_URL` for database-backed tests; never run tests against production data. The release tests use unique temporary schemas and clean them up.
 
 ## 4. Build & Startup
 
@@ -165,13 +169,29 @@ The proposed free-tier setup uses a Render Free Static Site (`client/`), a Rende
 
 ### Release gates — do not submit before completing these
 
-- [ ] Review and merge the tested changes; backup existing database if upgrading. Confirm migrations 001–004 are applied successfully (fresh Neon DB is simplest). Do not run test suite against this DB.
+- [ ] Review and merge the tested changes; backup existing database if upgrading. Confirm migrations 001–008 are applied successfully (fresh Neon DB is simplest). Do not run test suite against this DB.
 - [ ] Set database URL, random JWT secret, Gemini key/model, production mode, CORS origin and websocket caps on Render. Keep mock disabled in production.
 - [ ] Verify `/api/health` exact JSON and `/health` ready, current demo state and global sequence advancing with a ball every ~3s over a sustained window.
 - [ ] Incognito mobile/desktop sign up/log in, verify fan cannot simulate, privately test admin. Test reload and network reconnect across more than one delivery, including a round boundary.
 - [ ] On the public backend, connect 50 clients simultaneously; measure maximum latency to every client for multiple balls, then disconnect/rejoin with last seq. Check for 1013/429, gaps, duplicates and out-of-order delivery.
 - [ ] Predict before an over; verify duplicate and late prediction 409, exact/adjacent score, live leaderboard, and eligibility after rollover.
-- [ ] Post safe chat from two fans, abuse returns 422, sixth message within 10s limited, conversation visible to both. Confirm real Gemini commentary source and factual Q&A/refusals, including unrecorded player stats. Check provider quota/errors.
-- [ ] Review mobile/keyboard accessibility and loading/empty/error states; check app installation separately from offline support.
+- [ ] Post safe chat from two fans, abuse returns 422, sixth message within 10s limited, conversation visible to both. Confirm real Gemini commentary source and factual Q&A/refusals: top scorer and wicket leader must agree with the current simulated scorecard; unsupported real-world statistics must be refused. Check provider quota/errors.
+- [ ] Review mobile/keyboard accessibility and loading/empty/error states; open a scorecard once, wait for the production service worker to activate, disconnect/reload, confirm saved score and timestamp, reconnect, and check recovery. Try the voice button in a compatible browser and review the transcript before Ask.
 - [ ] Confirm public repo, README, architecture, AI usage disclosure, and scan entire commit history for secrets. Rotate any credential found; do not publish test/production admin credentials.
 - [ ] Check uptime, free tier limits and cold-start behavior through the contest service window. Continuous simulation can consume ~28,800 rows/day and keeps the DB active. No guarantee of free hosting capacity/always-live uptime; if the chosen plans sleep or exhaust quota, choose an allowed always-on configuration or document limitation. Do not submit until actual public URL works independently of your device.
+
+### Signup policy (Phase 13.4)
+
+New signup requires at least eight Unicode characters, no more than 72 UTF-8 bytes, and local screening for common, repeated, sequential or account-related passwords. The public request/response shape is unchanged; existing users can still log in with their original password. The green meter indicates the project policy is met, not a security guarantee; longer unique passwords are recommended. The client and server copies are tested for parity. This is limited local screening, not comprehensive breached-password detection.
+
+Email OTP delivery, routes and configuration were removed because the contest does not require email ownership verification. Signup requires no additional provider or environment variable. Retain migration 008 as historical; it does not need to be rolled back, and no new database migration is needed. Any previously set Brevo variables are now unused and may be removed from the server environment.
+
+### Phase 14 production verification
+
+No new migrations or provider configuration. The Render Static Site build emits `dist/sw.js`; keep the publish directory as `dist`. After both services deploy the same Git commit:
+
+1. Open the backend health endpoint and frontend in a fresh private window. Wait for the live score, use the player scorecard, compare total runs and Ask the Match's top-scorer answer at the same snapshot. Check both innings, extra deliveries and round rollover.
+2. Run `node server/scripts/live-smoke.mjs https://<server> https://<client>` from the project root with server dependencies installed. This reads only public state and connects 50 clients; it measures arrival spread and prints timestamp-relative latency (clock skew possible). Stop if the free service is overloaded and investigate before retesting.
+3. Play live in a supported browser; after a service worker is active, expand the scorecard so its snapshot is saved, then disable network and reload. Verify the app shell opens and the score is marked not live with a saved timestamp. Restore network and confirm the scoreboard advances without gaps. The feature is an offline scorecard, not offline predictions/chat/AI.
+4. In a speech-recognition-capable browser, grant microphone permission after hitting Speak question. Check the editable transcript and Ask AI. Verify manual typing still works if permission/recognition is unavailable.
+5. Verify three highlights on the completed selected innings and run real Gemini moderation/commentary tests. Complete all release gates above before locking the contest links. No claim of real voice/offline/production latency verification is made by the automated tests alone.

@@ -2,9 +2,10 @@ import { useRef } from 'react';
 
 export const DEFAULT_TABS = Object.freeze([
   Object.freeze({ id: 'live', label: 'Live' }),
+  Object.freeze({ id: 'overs', label: 'Overs' }),
   Object.freeze({ id: 'predict', label: 'Predict' }),
-  Object.freeze({ id: 'chat', label: 'Chat' }),
-  Object.freeze({ id: 'ai', label: 'AI' }),
+  Object.freeze({ id: 'chat', label: 'Fans' }),
+  Object.freeze({ id: 'ai', label: 'Ask AI' }),
 ]);
 
 /**
@@ -61,7 +62,7 @@ export default function MobileTabs({
   return (
     <nav
       aria-label="Match sections"
-      className="border-b border-slate-800 bg-slate-950/95 backdrop-blur-md lg:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-kb-line bg-white pb-[env(safe-area-inset-bottom)] lg:hidden"
     >
       <div
         role="tablist"
@@ -88,10 +89,10 @@ export default function MobileTabs({
                 }
               }}
               onKeyDown={(event) => handleKeyDown(event, index)}
-              className={`kb-tab flex min-h-[48px] flex-1 shrink-0 items-center justify-center whitespace-nowrap px-4 py-3 text-sm font-semibold transition-colors focus-visible:outline-offset-[-2px] ${
+              className={`kb-tab flex min-h-[48px] flex-1 shrink-0 items-center justify-center whitespace-nowrap px-1.5 py-3 text-xs font-semibold sm:text-sm transition-colors focus-visible:outline-offset-[-2px] ${
                 isSelected
-                  ? 'text-emerald-300'
-                  : 'text-slate-400 hover:text-slate-100'
+                  ? 'text-kb-accent bg-emerald-50'
+                  : 'text-slate-600 hover:text-kb-accent'
               }`}
             >
               {tab.label}

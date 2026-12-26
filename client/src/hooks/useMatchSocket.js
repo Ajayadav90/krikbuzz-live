@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { acceptRoundTransition, selectLatestResult } from '../lib/liveRoundState.js';
 import { apiRequest } from '../lib/apiClient.js';
 import { DEFAULT_MATCH_ID, buildWsUrl } from '../config/env.js';
 
@@ -112,7 +113,8 @@ export function reduceBallEvent(state, message, maxRecentBalls = MAX_RECENT_BALL
     };
   }
 
-  const isNewRound = (message.ball.round_number ?? 1) !== (balls[0]?.round_number ?? 1);
+  const roundNumber = message.ball.round_number ?? 1;
+  const isNewRound = roundNumber !== (state.roundNumber ?? balls[0]?.round_number ?? 1);
   const nextBalls = [message.ball, ...(isNewRound ? [] : balls)].slice(0, maxRecentBalls);
   return {
     accepted: true,
@@ -121,6 +123,10 @@ export function reduceBallEvent(state, message, maxRecentBalls = MAX_RECENT_BALL
       lastSeq: message.seq,
       score: message.score,
       balls: nextBalls,
+      roundNumber,
+      fixture: message.score.fixture ?? (isNewRound ? null : state.fixture ?? null),
+      latestResult: selectLatestResult(state.latestResult, message.score.result),
+
     },
   };
 }
@@ -151,6 +157,7 @@ export function useMatchSocket(
   {
     maxRecentBalls = MAX_RECENT_BALLS,
     onLeaderboardEvent = null,
+    onEventPredictionSettled = null,
     onChatEvent = null,
   } = {}
 ) {
@@ -166,14 +173,18 @@ export function useMatchSocket(
   const [balls, setBalls] = useState([]);
   const [lastSeq, setLastSeq] = useState(0);
   const [roundNumber, setRoundNumber] = useState(1);
+  const [fixture, setFixture] = useState(null);
+  const [latestResult, setLatestResult] = useState(null);
   const [error, setError] = useState(null);
   const [retryCount, setRetryCount] = useState(0);
 
   // Refs survive reconnects without forcing socket teardowns.
-  const matchStateRef = useRef({ lastSeq: 0, score: null, balls: [] });
+  const matchStateRef = useRef({ lastSeq: 0, score: null, balls: [], roundNumber: 1, fixture: null, latestResult: null });
   const manualReconnectRef = useRef(null);
   const onLeaderboardRef = useRef(onLeaderboardEvent);
   onLeaderboardRef.current = onLeaderboardEvent;
+  const onEventPredictionRef = useRef(onEventPredictionSettled);
+  onEventPredictionRef.current = onEventPredictionSettled;
   const onChatRef = useRef(onChatEvent);
   onChatRef.current = onChatEvent;
 
@@ -186,11 +197,13 @@ export function useMatchSocket(
     const bootstrapController = new AbortController();
 
     // Reset state cleanly when matchId changes.
-    matchStateRef.current = { lastSeq: 0, score: null, balls: [] };
+    matchStateRef.current = { lastSeq: 0, score: null, balls: [], roundNumber: 1, fixture: null, latestResult: null };
     setScore(null);
     setBalls([]);
     setLastSeq(0);
     setRoundNumber(1);
+    setFixture(null);
+    setLatestResult(null);
     setError(null);
     setRetryCount(0);
 
@@ -308,6 +321,11 @@ export function useMatchSocket(
           return;
         }
 
+        if (message.type === 'event_predictions') {
+          if (message.matchId === normalizedMatchId) onEventPredictionRef.current?.(message);
+          return;
+        }
+
         // Handle chat broadcast without affecting ball sequence state or backoff.
         if (message.type === 'chat') {
           const chatMessage = message.message;
@@ -325,13 +343,16 @@ export function useMatchSocket(
           return;
         }
 
-        if (message.type === 'round' && message.matchId === normalizedMatchId &&
-            Number.isInteger(message.roundNumber) && message.lastSeq === matchStateRef.current.lastSeq &&
-            message.roundNumber > (matchStateRef.current.balls[0]?.round_number ?? 1)) {
-          matchStateRef.current = { ...matchStateRef.current, balls: [], score: null };
-          setScore(null);
-          setBalls([]);
-          setRoundNumber(message.roundNumber);
+        if (message.type === 'round' && message.matchId === normalizedMatchId) {
+          const state = acceptRoundTransition(matchStateRef.current, message);
+          if (state !== matchStateRef.current) {
+            matchStateRef.current = state;
+            setScore(null);
+            setBalls([]);
+            setRoundNumber(state.roundNumber);
+            setFixture(state.fixture);
+            setLatestResult(state.latestResult);
+          }
           return;
         }
         if (message.type === 'commentary' && message.matchId === normalizedMatchId &&
@@ -366,7 +387,9 @@ export function useMatchSocket(
         setScore(result.state.score);
         setBalls(result.state.balls);
         setLastSeq(result.state.lastSeq);
-        setRoundNumber(message.ball.round_number ?? 1);
+        setRoundNumber(result.state.roundNumber);
+        setFixture(result.state.fixture);
+        setLatestResult(result.state.latestResult);
       };
 
       socket.onerror = () => {
@@ -436,11 +459,19 @@ export function useMatchSocket(
         if (disposed || generation !== 0 || !Number.isSafeInteger(data?.lastSeq) || !Array.isArray(data.balls)) return;
         const recent = [...data.balls].reverse().slice(0, maxRecentBalls);
         const initialScore = recent.length ? data.score : null;
-        matchStateRef.current = { lastSeq: data.lastSeq, balls: recent, score: initialScore };
+        const initialRound = data.match?.round_number ?? 1;
+        const initialFixture = data.score?.fixture ?? null;
+        const initialResult = selectLatestResult(
+          selectLatestResult(null, data.previousResult), initialScore?.result
+        );
+        matchStateRef.current = { lastSeq: data.lastSeq, balls: recent, score: initialScore,
+          roundNumber: initialRound, fixture: initialFixture, latestResult: initialResult };
         setLastSeq(data.lastSeq);
         setBalls(recent);
         setScore(initialScore);
-        setRoundNumber(data.match?.round_number ?? 1);
+        setRoundNumber(initialRound);
+        setFixture(initialFixture);
+        setLatestResult(initialResult);
       })
       .catch(() => { /* Older backend or cold start: fall back to contract replay. */ })
       .finally(() => { clearTimeout(bootstrapTimeout); if (!disposed && generation === 0) connect(false); });
@@ -467,6 +498,8 @@ export function useMatchSocket(
     balls,
     lastSeq,
     roundNumber,
+    fixture,
+    latestResult,
     error,
     retryCount,
     reconnect,

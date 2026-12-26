@@ -1,3 +1,4 @@
+import { getInningsLabel } from '../../lib/matchPresentation.js';
 import { SUPPORTED_SUMMARY_INNINGS } from '../../services/aiApi.js';
 import StatusBanner from '../ui/StatusBanner.jsx';
 
@@ -6,6 +7,8 @@ import StatusBanner from '../ui/StatusBanner.jsx';
  * Never generates summaries or invents statistics client-side.
  */
 export default function InningsSummaryCard({
+  matchId,
+  fixture,
   selectedInnings = 1,
   onSelectInnings,
   summary = '',
@@ -14,9 +17,9 @@ export default function InningsSummaryCard({
   onRefresh,
 }) {
   return (
-    <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+    <div className="rounded-lg border border-kb-line bg-kb-soft p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-emerald-300">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-emerald-700">
           Innings Summary
         </h3>
 
@@ -24,7 +27,7 @@ export default function InningsSummaryCard({
           <div
             role="group"
             aria-label="Select innings summary"
-            className="inline-flex rounded-lg border border-slate-700 bg-slate-900 p-0.5"
+            className="inline-flex rounded-lg border border-kb-line bg-white p-0.5"
           >
             {SUPPORTED_SUMMARY_INNINGS.map((inningsNumber) => {
               const isSelected = selectedInnings === inningsNumber;
@@ -36,11 +39,11 @@ export default function InningsSummaryCard({
                   onClick={() => onSelectInnings?.(inningsNumber)}
                   className={`inline-flex min-h-[40px] min-w-[44px] items-center justify-center rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
                     isSelected
-                      ? 'bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-500/40'
-                      : 'text-slate-400 hover:text-slate-100'
+                      ? 'bg-emerald-500/20 text-emerald-700 ring-1 ring-emerald-500/40'
+                      : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Inn {inningsNumber}
+                  {getInningsLabel(matchId, inningsNumber, true, fixture)}
                 </button>
               );
             })}
@@ -51,7 +54,7 @@ export default function InningsSummaryCard({
             onClick={() => onRefresh?.()}
             disabled={loading}
             aria-label={`Refresh innings ${selectedInnings} summary`}
-            className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+            className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-kb-line bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-kb-soft disabled:opacity-50"
           >
             Refresh
           </button>
@@ -72,11 +75,11 @@ export default function InningsSummaryCard({
             onRetry={() => onRefresh?.()}
           />
         ) : summary ? (
-          <p className="whitespace-pre-wrap break-words text-sm leading-6 text-slate-200">
+          <p className="whitespace-pre-wrap break-words text-sm leading-6 text-slate-800">
             {summary}
           </p>
         ) : (
-          <p className="text-sm text-slate-400">
+          <p className="text-sm text-slate-600">
             No summary available yet for Innings {selectedInnings}.
           </p>
         )}

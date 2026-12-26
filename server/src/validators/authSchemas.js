@@ -1,8 +1,9 @@
 import { z } from 'zod';
+import { passwordStrength, MAX_PASSWORD_BYTES } from './passwordStrength.js';
 
 export const MAX_NAME_LENGTH = 100;
 export const MAX_EMAIL_LENGTH = 254;
-export const MAX_PASSWORD_BYTES = 72;
+export { MAX_PASSWORD_BYTES };
 
 const nameSchema = z
   .string({ error: 'Name is required' })
@@ -35,6 +36,11 @@ export const signupSchema = z.strictObject({
   name: nameSchema,
   email: emailSchema,
   password: passwordSchema,
+}).superRefine((input, ctx) => {
+  const check = passwordStrength(input.password, input);
+  if (!check.accepted && input.password && Buffer.byteLength(input.password, 'utf8') <= MAX_PASSWORD_BYTES) {
+    ctx.addIssue({ code: 'custom', path: ['password'], message: check.message });
+  }
 });
 
 /**

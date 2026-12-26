@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { PREDICTION_BUCKETS } from '../domain/cricketRules.js';
+import { PREDICTION_BUCKETS, PREDICTABLE_EVENTS } from '../domain/cricketRules.js';
 
 export const MAX_MATCH_ID_LENGTH = 100;
 export const MAX_OVER_NUMBER = 32767;
@@ -37,6 +37,20 @@ export const createPredictionSchema = z.strictObject({
   bucket: z.enum(PREDICTION_BUCKET_VALUES, {
     error: "bucket must be one of '0-5', '6-10', '11+'",
   }),
+});
+
+/** Optional event prediction; strict fixture and over identity. */
+export const createCombinedPredictionSchema = z.strictObject({
+  ...createPredictionSchema.shape,
+  roundNumber: z.number().int().min(1).max(2147483647),
+  event: z.enum(PREDICTABLE_EVENTS).nullable().optional(),
+});
+
+export const createEventPredictionSchema = z.strictObject({
+  innings: createPredictionSchema.shape.innings,
+  over: createPredictionSchema.shape.over,
+  roundNumber: z.number().int().min(1).max(2147483647),
+  event: z.enum(PREDICTABLE_EVENTS),
 });
 
 /**
